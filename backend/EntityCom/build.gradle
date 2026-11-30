@@ -58,4 +58,6 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // AesEncryptConverter는 키가 없으면 로딩에 실패하므로, 테스트에는 0으로 채운 가짜 32바이트 키를 넣는다
+    environment 'CHAT_ENCRYPT_KEY_V2', Base64.encoder.encodeToString(new byte[32])
 }
