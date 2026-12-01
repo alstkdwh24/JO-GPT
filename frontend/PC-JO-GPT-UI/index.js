@@ -14,7 +14,7 @@ let mainWindow;
 // 소셜 로그인 PKCE: 딥링크(jo-gpt://auth?code=…)에는 60초 일회용 코드만 오고,
 // 토큰은 메인 프로세스가 code_verifier와 함께 서버에 POST해서 받는다. verifier는 이 메모리에만 둔다.
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000; // 소셜 로그인 화면에서 머무를 수 있는 시간
-const AUTH_ORIGINS = new Set([new URL(config.API_BASE_URL).origin, 'https://agentcloudllm.me', 'http://agentcloudllm.me']);
+const AUTH_ORIGINS = new Set([new URL(config.API_BASE_URL).origin, 'https://agentcloudllm.me']);
 let pendingLogin = null; // { verifier, origin, startedAt }
 
 ipcMain.handle('start-social-login', async (event, authorizeUrl) => {

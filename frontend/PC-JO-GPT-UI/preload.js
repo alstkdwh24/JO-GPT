@@ -2,7 +2,13 @@ const {contextBridge, ipcRenderer, shell} = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
     // 외부 브라우저로 링크 열기
-    openExternal: (url) => shell.openExternal(url),
+    // 렌더러에 XSS가 생겨도 file:·임의 스킴을 열지 못하게 https와 개발용 localhost만 연다
+    openExternal: (url) => {
+        let u;
+        try { u = new URL(url); } catch { return Promise.reject(new Error('invalid url')); }
+        const ok = u.protocol === 'https:' || (u.protocol === 'http:' && u.hostname === 'localhost');
+        return ok ? shell.openExternal(u.toString()) : Promise.reject(new Error('blocked url'));
+    },
 
     // 소셜 로그인 시작: 메인 프로세스가 PKCE verifier를 만들고 외부 브라우저로 연다
     // 결과는 onAuthSuccess로 { token, needsNickname, socialNickname } 객체가 온다
