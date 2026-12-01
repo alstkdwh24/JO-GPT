@@ -3,7 +3,6 @@ package com.example.jo_gpt_program.gpt.service;
 import com.example.jo_gpt_program.gpt.dto.MyChatDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
@@ -28,7 +27,7 @@ public class ScholarSearchService {
     private final RestTemplate restTemplate;
     private final ChatClient chatClient;
     private final VectorStore vectorStore;
-    private final ChatMemory chatMemory;
+    private final ChatResultService chatResultService;
 
     @Value("${tavily.api-key}")
     private String apiKey;
@@ -42,11 +41,11 @@ public class ScholarSearchService {
     @org.springframework.beans.factory.annotation.Value("${spring.search.cx}")
     private String searchCx;
 
-    public ScholarSearchService(RestTemplate restTemplate, ChatClient chatClient, VectorStore vectorStore, ChatMemory chatMemory) {
+    public ScholarSearchService(RestTemplate restTemplate, ChatClient chatClient, VectorStore vectorStore, ChatResultService chatResultService) {
         this.restTemplate = restTemplate;
         this.chatClient = chatClient;
         this.vectorStore = vectorStore;
-        this.chatMemory = chatMemory;
+        this.chatResultService = chatResultService;
     }
 
     // Google Custom Search API
@@ -138,6 +137,11 @@ public class ScholarSearchService {
                 newsResults.isEmpty() ? "뉴스 없음" : newsResults,
                 customPrompt != null ? customPrompt : "친절하고 학술적으로 답변하세요.");
 
+        return askAndSave(dto, model, systemPrompt);
+    }
+
+    /* 학술 검색 두 경로 공통: LLM 호출 후 일반 채팅(GeminiService)과 같은 경로로 저장 (질문=User, 답=Assistant, 답은 DB) */
+    private String askAndSave(MyChatDTO dto, String model, String systemPrompt) {
         String response = chatClient.prompt()
                 .system(systemPrompt)
                 .user(dto.getMyChatContents())
@@ -153,8 +157,7 @@ public class ScholarSearchService {
                 .call()
                 .content();
 
-        chatMemory.add(dto.getShowChatKey().toString(),
-                UserMessage.builder().text(response).build());
+        chatResultService.save(dto.getShowChatKey(), UserMessage.builder().text(dto.getMyChatContents()).build(), response);
         return response;
     }
 
@@ -199,22 +202,7 @@ public class ScholarSearchService {
                         newsResults.isEmpty() ? "뉴스 없음" : newsResults,
                         customPrompt != null ? customPrompt : "친절하고 학술적으로 답변하세요.");
 
-        String response = chatClient.prompt()
-                .system(systemPrompt)
-                .user(dto.getMyChatContents())
-                .options(GoogleGenAiChatOptions.builder()
-                        .model(model)
-                        .temperature(0.7)
-                        .maxOutputTokens(6024)
-                        .topP(0.9)
-                        .topK(100)
-                        .build())
-                .call()
-                .content();
-        chatMemory.add(dto.getShowChatKey().toString(),
-                UserMessage.builder().text(response).build());
-
-        return response;
+        return askAndSave(dto, model, systemPrompt);
     }
 
     public String searchWithTavily(String query){

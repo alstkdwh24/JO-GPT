@@ -1,10 +1,7 @@
 package com.example.jo_gpt_program.gpt.service;
 
-import com.example.entitycom.entity.gpt.GptChat;
 import com.example.jo_gpt_program.gpt.dto.MyChatDTO;
 import com.example.jo_gpt_program.gpt.dto.SaveResultResponse;
-import com.example.jo_gpt_program.gpt.repository.jpa.GptChatRepository;
-import com.example.jo_gpt_program.gpt.repository.jpa.ShowChatRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.genai.Client;
 import com.google.genai.types.Content;
@@ -43,8 +40,7 @@ public class GeminiService {
     private final ChatMemory chatMemory;
     private final RagService ragService;
 
-    private final ShowChatRepository showChatRepository;
-    private final GptChatRepository gptChatRepository;
+    private final ChatResultService chatResultService;
     private final ScholarSearchService scholarSearchService;
 
 
@@ -58,13 +54,12 @@ public class GeminiService {
 
     private static final List<String> MAP_KEYWORDS = List.of("카페", "커피숍", "커피전문점", "맛집", "식당", "음식점", "레스토랑", "한식당", "고깃집", "분식", "분식집", "술집", "이자카야", "바", "펍", "포차", "빵집", "베이커리", "디저트", "아이스크림", "공원", "해변", "해수욕장", "계곡", "산", "호수", "폭포", "섬", "쇼핑몰", "백화점", "마트", "시장", "아울렛", "박물관", "미술관", "갤러리", "전시관", "전시회", "도서관", "스터디카페", "독서실", "헬스장", "피트니스", "수영장", "볼링장", "당구장", "호텔", "모텔", "펜션", "게스트하우스", "리조트", "놀이공원", "워터파크", "동물원", "식물원", "병원", "약국", "은행", "편의점", "영화관", "공연장", "극장", "어디", "위치", "장소", "지도", "근처", "주변", "찾아줘", "알려줘");
 
-    public GeminiService(ChatClient chatClient, ChatModel chatModel, ChatMemory chatMemory, RagService ragService, ShowChatRepository showChatRepository, GptChatRepository gptChatRepository, ScholarSearchService scholarSearchService, VectorStore vectorStore, KakaoMapService kakaoMapService, GoogleService googleService, AlertService alertService) {
+    public GeminiService(ChatClient chatClient, ChatModel chatModel, ChatMemory chatMemory, RagService ragService, ChatResultService chatResultService, ScholarSearchService scholarSearchService, VectorStore vectorStore, KakaoMapService kakaoMapService, GoogleService googleService, AlertService alertService) {
         this.chatClient = chatClient;
         this.chatModel = chatModel;
         this.chatMemory = chatMemory;
         this.ragService = ragService;
-        this.showChatRepository = showChatRepository;
-        this.gptChatRepository = gptChatRepository;
+        this.chatResultService = chatResultService;
         this.scholarSearchService = scholarSearchService;
         this.vectorStore = vectorStore;
         this.kakaoMapService = kakaoMapService;
@@ -134,7 +129,7 @@ public class GeminiService {
         String response = this.sendMessage(history, message, model, systemPrompt);
         log.info("[LLM 원본 응답] response={}", response);
         response = this.mapLoad(dto.getMyChatContents(), response);
-        SaveResultResponse saveResultResponse = this.saveResult(conversationId, message, response, dto.getShowChatKey());
+        SaveResultResponse saveResultResponse = this.saveResult(message, response, dto.getShowChatKey());
         final String finalResponse = response;
         // Promise.all()과 동일
         // 둘다 끝날때까지 대기
@@ -166,7 +161,7 @@ public class GeminiService {
         log.info("[ImageGen] 결과 - text길이={}, 이미지수={}", textContent.length(), images.size());
         textContent = mapLoad(userMessage, textContent);
         UserMessage imageUserMessage = UserMessage.builder().text(userMessage).build();
-        SaveResultResponse saveResultResponse =  saveResult(conversationId, imageUserMessage, textContent, showChatKey);
+        SaveResultResponse saveResultResponse =  saveResult(imageUserMessage, textContent, showChatKey);
         final String finalTextContent = textContent;
         try {
             alertService.sendAlert(memberKey, finalTextContent);
@@ -189,21 +184,8 @@ public class GeminiService {
         return textContent;
     }
 
-    private SaveResultResponse saveResult(String conversationId, UserMessage message, String response, Long showChatKey) {
-        if (response == null || conversationId == null) {
-            SaveResultResponse saveResultResponse = new SaveResultResponse(response, null);
-            log.warn("[saveResult] 응답이 null이거나 conversationId가 없습니다.");
-            return saveResultResponse;
-        }
-        chatMemory.add(conversationId, message);
-        String cleanResponse = response.replaceAll("\\[\\[MAP_START:.*?:MAP_END\\]\\]", "").trim();
-        chatMemory.add(conversationId, new AssistantMessage(cleanResponse));
-        GptChat gptChat = GptChat.builder().gptChatContents(response).showChat(showChatRepository.findById(showChatKey).orElse(null)).build();
-        GptChat gptChatSaved = gptChatRepository.save(gptChat);
-        SaveResultResponse saveResultResponse = new SaveResultResponse(response, gptChatSaved.getGptChatKey());
-
-        log.info("[saveResult] 응답 길이={}", response.length());
-        return saveResultResponse;
+    private SaveResultResponse saveResult(UserMessage message, String response, Long showChatKey) {
+        return chatResultService.save(showChatKey, message, response);
     }
 
     private String mapLoad(String userMessage, String response) {
