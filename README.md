@@ -133,6 +133,28 @@ github-client-id / github-client-secret
 spring.cors.dev-origin           # 로컬 개발 시에만 http://localhost:5173
 ```
 
+#### CHAT_ENCRYPT_KEY_V2 (필수)
+- 닉네임·채팅 등 암호화 컬럼의 키입니다. **없으면 MembersSecurity·JO_GPT_PROGRAM 모두 시작하지 않습니다.**
+- 형식: base64로 인코딩한 32바이트 (`openssl rand -base64 32`). 두 서비스가 **같은 값**을 써야 하고, 잃어버리면 기존 데이터를 복호화할 수 없으므로 비밀번호 관리자 등에 백업합니다.
+- Docker 이미지(`Dockerfile`, `Dockerfile.jogpt`)에는 값을 넣지 않습니다. 실행할 때 이름만 넘기면 실행 셸의 환경변수 값이 들어갑니다.
+
+```bash
+# docker run: 값 없이 이름만 (셸에 export된 값을 사용)
+docker run -e CHAT_ENCRYPT_KEY_V2 ... members-security
+```
+
+```yaml
+# docker compose: 값이 없으면 compose가 시작 전에 실패하도록
+services:
+  members-security:
+    environment:
+      CHAT_ENCRYPT_KEY_V2: ${CHAT_ENCRYPT_KEY_V2:?CHAT_ENCRYPT_KEY_V2를 설정하세요}
+  jo-gpt:
+    environment:
+      CHAT_ENCRYPT_KEY_V2: ${CHAT_ENCRYPT_KEY_V2:?CHAT_ENCRYPT_KEY_V2를 설정하세요}
+```
+- 예전 방식(legacy AES-CBC)으로 저장된 값은 `CHAT_ENCRYPT_KEY`·`CHAT_ENCRYPT_IV`(설정했다면)를 바꾸지 말아야 읽힙니다. 키가 맞지 않으면 이제 암호문을 그대로 보여 주지 않고 오류가 납니다.
+
 ### 3. 백엔드 실행 순서
 ```
 1. EntityCom 빌드
