@@ -57,7 +57,12 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
     public @NonNull List<Message> findByConversationId(String conversationId) {
         List<String> messages = redisTemplate.opsForList().range(getKey(conversationId), 0, -1);
         if (messages == null || messages.isEmpty()) {
-            return loadRecentFromDb(conversationId);
+            List<Message> restored = loadRecentFromDb(conversationId);
+            // 복원한 기억을 Redis에 다시 써 둔다 — 같은 요청의 저장 경로(ChatMemory.add)가 다시 조회할 때 DB를 또 읽지 않게
+            if (!restored.isEmpty()) {
+                saveAll(conversationId, restored);
+            }
+            return restored;
         }
         log.debug("메모리 메시지 conversationId={}, 개수={}", conversationId, messages.size()); // 내용은 개인정보라 남기지 않음
         return messages.stream().map(RedisChatMemoryRepository::toMessage).toList();

@@ -107,6 +107,8 @@ class RedisChatMemoryRepositoryTest {
         assertThat(messages).extracting(Message::getText).containsExactly("첫 질문", "첫 답", "두번째 질문", "두번째 답");
         assertThat(messages).extracting(m -> m.getClass().getSimpleName())
                 .containsExactly("UserMessage", "AssistantMessage", "UserMessage", "AssistantMessage");
+        // 복원 결과를 Redis에 다시 써서 같은 요청의 저장 경로가 DB를 또 읽지 않게 한다
+        verify(redisTemplate, times(1)).execute(any(SessionCallback.class));
     }
 
     @Test
@@ -137,6 +139,7 @@ class RedisChatMemoryRepositoryTest {
 
         assertThat(repository.findByConversationId("abc")).isEmpty();
         verifyNoInteractions(myChatRepository);
+        verify(redisTemplate, never()).execute(any(SessionCallback.class)); // 복원할 게 없으면 쓰지 않음
 
         when(myChatRepository.findRecentLines(eq(7L), any(Pageable.class)))
                 .thenThrow(new DataAccessResourceFailureException("db down"));
