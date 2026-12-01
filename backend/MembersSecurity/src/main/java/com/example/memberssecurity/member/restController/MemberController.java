@@ -4,6 +4,7 @@ import com.example.entitycom.entity.member.Members;
 import com.example.memberssecurity.member.dto.request.LoginDto;
 import com.example.memberssecurity.member.dto.request.SignUpDto;
 import com.example.memberssecurity.member.dto.response.MemberDto;
+import com.example.memberssecurity.member.service.ElectronLoginCodeService;
 import com.example.memberssecurity.member.service.LoginAttemptService;
 import com.example.memberssecurity.member.service.MemberService;
 import com.example.memberssecurity.member.service.RefreshTokenService;
@@ -15,6 +16,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -35,14 +37,16 @@ private final String memberSecurityUrl;
     private final RefreshTokenService refreshTokenService;
     private final TokenCookies tokenCookies;
     private final LoginAttemptService loginAttemptService;
+    private final ElectronLoginCodeService electronLoginCodeService;
 
-    public MemberController(@Value("${MEMBER_SECURITY_URL}") String memberSecurityUrl, MemberService memberService, JWTUtils jWTUtils, RefreshTokenService refreshTokenService, TokenCookies tokenCookies, LoginAttemptService loginAttemptService) {
+    public MemberController(@Value("${MEMBER_SECURITY_URL}") String memberSecurityUrl, MemberService memberService, JWTUtils jWTUtils, RefreshTokenService refreshTokenService, TokenCookies tokenCookies, LoginAttemptService loginAttemptService, ElectronLoginCodeService electronLoginCodeService) {
         this.loginAttemptService = loginAttemptService;
         this.memberSecurityUrl = memberSecurityUrl;
         this.memberService = memberService;
         this.jWTUtils = jWTUtils;
         this.refreshTokenService = refreshTokenService;
         this.tokenCookies = tokenCookies;
+        this.electronLoginCodeService = electronLoginCodeService;
     }
 
     @PostMapping("/auth/login")
@@ -69,6 +73,17 @@ private final String memberSecurityUrl;
                 .nickname(member.getNickname())
                 .role(member.getRole())
                 .build());    }
+
+    // Electron 소셜 로그인: 딥링크로 받은 일회용 코드 + PKCE code_verifier → 토큰
+    // Electron 메인 프로세스가 호출하므로 쿠키 대신 본문으로 돌려줌 (주소·브라우저 기록에 토큰이 남지 않게)
+    @PostMapping("/electron/exchange")
+    public ResponseEntity<Map<String, String>> exchangeElectronCode(@RequestBody Map<String, String> body) {
+        return electronLoginCodeService.exchange(body.get("code"), body.get("codeVerifier"))
+                .map(tokens -> ResponseEntity.ok()
+                        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                        .body(Map.of("accessToken", tokens.accessToken(), "refreshToken", tokens.refreshToken())))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", "invalid_grant")));
+    }
 
     @PostMapping("/signUp")
     public ResponseEntity<String> signUp(@RequestBody SignUpDto dto) {

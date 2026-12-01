@@ -1,5 +1,6 @@
-const { app, BrowserWindow, Menu, globalShortcut, ipcMain, session, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, globalShortcut, ipcMain, session, safeStorage, shell, net } = require('electron');
 const path = require('path');
+const crypto = require('crypto');
 const { jwtDecode } = require('jwt-decode');
 const electronReload = require("electron-reload");
 const fs = require('fs');
@@ -7,8 +8,64 @@ const TOKEN_FILE_PATH = path.join(app.getPath('userData'), 'auth-token.dat');
 const config = require('./js/config/config.js');
 //프로토콜 이름
 const CUSTOM_SCHEME = config.CUSTOM_SCHEME;
-let pendingToken = null; // 전달되지 못한 토큰 임시 보관
+let pendingToken = null; // 창이 없어 처리하지 못한 딥링크 임시 보관
 let mainWindow;
+
+// 소셜 로그인 PKCE: 딥링크(jo-gpt://auth?code=…)에는 60초 일회용 코드만 오고,
+// 토큰은 메인 프로세스가 code_verifier와 함께 서버에 POST해서 받는다. verifier는 이 메모리에만 둔다.
+const LOGIN_TIMEOUT_MS = 10 * 60 * 1000; // 소셜 로그인 화면에서 머무를 수 있는 시간
+const AUTH_ORIGINS = new Set([new URL(config.API_BASE_URL).origin, 'https://agentcloudllm.me', 'http://agentcloudllm.me']);
+let pendingLogin = null; // { verifier, origin, startedAt }
+
+ipcMain.handle('start-social-login', async (event, authorizeUrl) => {
+    let target;
+    try {
+        target = new URL(authorizeUrl);
+    } catch (e) {
+        return false;
+    }
+    // 렌더러가 넘긴 주소라도 우리 인증 서버의 OAuth 시작 주소만 연다 (verifier를 다른 서버로 보내지 않기 위해)
+    if (!AUTH_ORIGINS.has(target.origin) || !target.pathname.startsWith('/oauth2/authorization/')) return false;
+
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    pendingLogin = { verifier, origin: target.origin, startedAt: Date.now() };
+
+    target.searchParams.set('client', 'electron');
+    target.searchParams.set('code_challenge', challenge);
+    target.searchParams.set('code_challenge_method', 'S256');
+    await shell.openExternal(target.toString());
+    return true;
+});
+
+async function exchangeLoginCode(code) {
+    const login = pendingLogin;
+    pendingLogin = null; // 한 번만 사용
+    if (!login || Date.now() - login.startedAt > LOGIN_TIMEOUT_MS) {
+        throw new Error('진행 중인 로그인이 없습니다. 다시 로그인해 주세요.');
+    }
+    const res = await net.fetch(`${login.origin}/login/electron/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, codeVerifier: login.verifier }),
+    });
+    if (!res.ok) throw new Error(`로그인 코드 교환 실패 (${res.status})`);
+    return res.json();
+}
+
+function sendToRenderer(channel, payload) {
+    if (mainWindow.webContents.isLoading()) {
+        mainWindow.webContents.once('did-finish-load', () => mainWindow.webContents.send(channel, payload));
+        return;
+    }
+    setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(channel, payload);
+        } else {
+            console.error("mainWindow가 파괴되어 로그인 결과 전송 불가");
+        }
+    }, 100);
+}
 
 
 //Dev tools 켜기
@@ -37,7 +94,6 @@ if (!app.requestSingleInstanceLock()) {//Electron앱이 중복실행 되는 것�
             mainWindow.focus();
             // Windows에서 전달된 URL 확인 (소셜 로그인 토큰 처리)
             const url = commandLine.find((arg) => arg.startsWith(CUSTOM_SCHEME + '://'));
-            console.log("second-instance{}", url);
 
             if (url) handleCustomProtocol(url);
         }
@@ -66,45 +122,33 @@ if (!app.requestSingleInstanceLock()) {//Electron앱이 중복실행 되는 것�
 }
 
 function handleCustomProtocol(url) {
-    console.log("good:", url);
-
-    // [수정] getAllWindows 대신 전역 변수 mainWindow 사용
+    // 딥링크 주소에는 일회용 코드가 들어 있으므로 로그에 남기지 않음
     if (!mainWindow) {
-        console.log(">>> mainWindow 없음, 토큰 보류");
+        console.log(">>> mainWindow 없음, 딥링크 보류");
         pendingToken = url;  // 나중에 창이 생기면 처리
         return;
     }
 
+    let urlObj;
     try {
-        const urlObj = new URL(url.replace('jo-gpt://', 'http://localhost:8086/', 'http://agentcloudllm.me/')); // 프로토콜을 임시로 http로 바꿔서 URL 객체로 파싱
-        const token = urlObj.searchParams.get('token');
-        const error = urlObj.searchParams.get('error');
-
-        // handleCustomProtocol 함수 내부 수정
-        if (token) {
-            if (mainWindow.webContents.isLoading()) {
-                // 1. 아직 로딩 중이라면: 로딩 완료 후 전송
-                mainWindow.webContents.once('did-finish-load', () => {
-                    console.log("로딩 완료 후 토큰 전송");
-                    mainWindow.webContents.send('auth-success', token);
-                });
-            } else {
-                console.log("즉시 토큰 전송 시도 (약간의 지연 추가)");
-
-                setTimeout(() => {
-                    if (mainWindow && !mainWindow.isDestroyed()) {
-                        mainWindow.webContents.send('auth-success', token);
-                    } else {
-                        console.error("mainWindow가 파괴되어 토큰 전송 불가");
-                    }
-                }, 100);
-            }
-        } else {
-            mainWindow.loadFile('index.html');
-        }
+        urlObj = new URL(url); // jo-gpt://auth?code=… (사용자 정의 스킴도 WHATWG URL로 파싱됨)
     } catch (e) {
-        console.error("URL 파싱 에러:", e);
+        console.error("URL 파싱 에러:", e.message);
+        return;
     }
+    const code = urlObj.searchParams.get('code');
+    if (!code) {
+        // error=… 이거나 알 수 없는 링크
+        mainWindow.loadFile('index.html');
+        return;
+    }
+    exchangeLoginCode(code)
+        .then(({ accessToken }) => sendToRenderer('auth-success', {
+            token: accessToken,
+            needsNickname: urlObj.searchParams.get('needsNickname') === 'true',
+            socialNickname: urlObj.searchParams.get('socialNickname') || '',
+        }))
+        .catch((e) => console.error("소셜 로그인 실패:", e.message));
 }
 
 function createWindow() {

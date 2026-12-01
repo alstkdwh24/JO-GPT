@@ -4,6 +4,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // 외부 브라우저로 링크 열기
     openExternal: (url) => shell.openExternal(url),
 
+    // 소셜 로그인 시작: 메인 프로세스가 PKCE verifier를 만들고 외부 브라우저로 연다
+    // 결과는 onAuthSuccess로 { token, needsNickname, socialNickname } 객체가 온다
+    startSocialLogin: (authorizeUrl) => ipcRenderer.invoke('start-social-login', authorizeUrl),
+
     // 기존 함수들
     sendMessage: (message) => ipcRenderer.send('message', message),
     onUpdate: (callback) => ipcRenderer.on('update', (event, ...args) => callback(...args)),

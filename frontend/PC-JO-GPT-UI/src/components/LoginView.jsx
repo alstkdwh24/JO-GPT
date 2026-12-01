@@ -3,11 +3,11 @@ import CONFIG from '../config/config';
 export default function LoginView({ onClose }) {
 
     const handleSocialLogin = (url) => {
-        // Electron 환경: ?client=electron 파라미터 추가 후 외부 브라우저로 열기
-        // → 백엔드 ClientTypeFilter가 감지 → 세션 저장
-        // → SuccessHandler에서 jo-gpt://auth?token=XXX 딥링크로 리다이렉트
-        if (window.electronAPI && window.electronAPI.openExternal) {
-            window.electronAPI.openExternal(url + "?client=electron");
+        // Electron 환경: 메인 프로세스가 client=electron·PKCE challenge를 붙여 외부 브라우저로 열기
+        // → 백엔드 ClientTypeFilter가 세션에 저장
+        // → SuccessHandler가 jo-gpt://auth?code=일회용코드 로 리다이렉트 → 메인 프로세스가 verifier와 함께 교환
+        if (window.electronAPI && window.electronAPI.startSocialLogin) {
+            window.electronAPI.startSocialLogin(url);
         } else {
             // 웹 브라우저 환경 fallback (파라미터 없이 그냥 이동)
             window.location.href = url;
