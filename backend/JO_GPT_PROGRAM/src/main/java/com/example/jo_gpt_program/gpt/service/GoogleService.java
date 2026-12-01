@@ -30,8 +30,14 @@ public class GoogleService {
         this.connectedAccountsRepository = connectedAccountsRepository;
     }
 
-    // AI로 사용자 의도 분류 (Google API 호출 여부 판단)
-    private String classifyIntent(String userMessage) {
+    private static final String PLACE_PREFIX = "PLACE=";
+
+    /* reply: 구글 기능으로 처리한 답 (null이면 일반 답변으로 진행)
+       place: 의도 분류 때 같이 받은 지도 장소 (null이면 묻지 않았거나 형식이 깨져 판단 못 함 → 호출 측이 따로 추출) */
+    public record GoogleActionResult(String reply, String place) {}
+
+    // AI로 사용자 의도 분류 (Google API 호출 여부 판단). placeRules가 있으면 둘째 줄에 장소도 같이 받는다(LLM 호출 1번으로 합침)
+    private String classifyIntent(String userMessage, String placeRules) {
         String prompt = "다음 중 하나만 출력해. 절대 다른 말 하지 마.\n" +
                 "CALENDAR_ADD / CALENDAR_VIEW / MAIL_SEND / MAIL_VIEW / YOUTUBE / NONE\n\n" +
                 "규칙:\n" +
@@ -40,27 +46,53 @@ public class GoogleService {
                 "- 메일/이메일 보내기 → MAIL_SEND\n" +
                 "- 메일/이메일 확인, 최근 메일 → MAIL_VIEW\n" +
                 "- 유튜브 요약, youtube URL → YOUTUBE\n" +
-                "- 그 외 → NONE\n\n" +
-                "메시지: " + userMessage;
-        return modelCall(chatModel, prompt).trim().toUpperCase();
+                "- 그 외 → NONE\n\n";
+        if (placeRules != null) {
+            prompt += "그리고 둘째 줄에 " + PLACE_PREFIX + " 뒤에 메시지에서 지도 검색할 장소명을 아래 규칙대로 써.\n" +
+                    "출력 예시:\nNONE\n" + PLACE_PREFIX + "홍대 카페\n\n" + placeRules + "\n";
+        }
+        String result = modelCall(chatModel, prompt + "메시지: " + userMessage);
+        return result == null ? "NONE" : result.trim();
+    }
+
+    // 장소 추출 결과 정리 (따옴표·콜론·대괄호 제거, 비면 NONE)
+    static String cleanPlace(String raw) {
+        if (raw == null) return "NONE";
+        String cleaned = raw.trim().replaceAll("[\"':\\[\\]]", "").trim();
+        return cleaned.isEmpty() ? "NONE" : cleaned;
+    }
+
+    private static String parsePlace(String[] lines) {
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.toUpperCase().startsWith(PLACE_PREFIX)) {
+                return cleanPlace(trimmed.substring(PLACE_PREFIX.length()));
+            }
+        }
+        return null;
     }
 
     // 구글 서비스 처리 메서드
     public String handleGoogleAction(String userMessage, Long memberKey, List<MyChatDTO.FilePartDTO> files, List<MyChatDTO.FilePartDTO> dtoFiles) {
+        return handleGoogleAction(userMessage, memberKey, files, dtoFiles, null).reply();
+    }
+
+    public GoogleActionResult handleGoogleAction(String userMessage, Long memberKey, List<MyChatDTO.FilePartDTO> files, List<MyChatDTO.FilePartDTO> dtoFiles, String placeRules) {
 
         // 유튜브는 URL 있으면 바로 처리 (intent 분류 전)
         String youtubeUrl = extractUrl(userMessage);
         if (youtubeUrl != null && (youtubeUrl.contains("youtube") || youtubeUrl.contains("youtu.be"))) {
-            try {
-                return youtubeSummaryService.summarize(youtubeUrl);
-            } catch (Exception e) {
-                log.error("[handleGoogleAction] 유튜브 요약 실패: {}", e.getMessage());
-                return "유튜브 요약 중 오류가 발생했어요: " + e.getMessage();
-            }
+            return new GoogleActionResult(summarizeYoutube(youtubeUrl), null);
         }
 
-        // AI로 의도 파악
-        String intent = classifyIntent(userMessage);
+        // AI로 의도 파악 (첫 줄 = 의도, placeRules가 있으면 PLACE= 줄 = 장소)
+        String[] lines = classifyIntent(userMessage, placeRules).split("\\R");
+        String place = placeRules == null ? null : parsePlace(lines);
+        String reply = runAction(lines[0].trim().toUpperCase(), youtubeUrl, userMessage, memberKey, files);
+        return new GoogleActionResult(reply, place);
+    }
+
+    private String runAction(String intent, String youtubeUrl, String userMessage, Long memberKey, List<MyChatDTO.FilePartDTO> files) {
         log.info("[handleGoogleAction] intent={}", intent);
 
         // intent 정리
@@ -77,12 +109,7 @@ public class GoogleService {
             if (youtubeUrl == null) {
                 return "유튜브 URL을 함께 입력해주세요!\n예시: \"https://youtu.be/abc123 요약해줘\"";
             }
-            try {
-                return youtubeSummaryService.summarize(youtubeUrl);
-            } catch (Exception e) {
-                log.error("[handleGoogleAction] 유튜브 요약 실패: {}", e.getMessage());
-                return "유튜브 요약 중 오류가 발생했어요: " + e.getMessage();
-            }
+            return summarizeYoutube(youtubeUrl);
         }
 
         // 최근 메일 조회
@@ -117,7 +144,7 @@ public class GoogleService {
                         "사용자 메시지: " + userMessage;
 
                 String extracted = modelCall(chatModel, extractPrompt);
-                log.info("[handleGoogleAction] 메일 파싱 결과: [{}]", extracted);
+                log.info("[handleGoogleAction] 메일 파싱 결과 길이={}", extracted == null ? 0 : extracted.length());
                 String[] parts = extracted.trim().split("\\|");
                 if (parts.length < 3) {
                     return "메일 정보를 파악하지 못했어요.\n예시: \"hong@gmail.com 에게 제목: 안녕 내용: 반가워 라고 메일 보내줘\"";
@@ -170,7 +197,7 @@ public class GoogleService {
                         "반드시 위 형식으로만 답해. | 기호는 정확히 2개여야 해.\n" +
                         "사용자 메시지: " + userMessage;
                 String extracted = modelCall(chatModel, extractPrompt);
-                log.info("[handleGoogleAction] 일정 파싱 결과: [{}]", extracted);
+                log.info("[handleGoogleAction] 일정 파싱 결과 길이={}", extracted == null ? 0 : extracted.length());
                 String[] parts = extracted.trim().split("\\|");
                 if (parts.length < 3) {
                     return "일정 정보를 파악하지 못했어요.\n예시: \"내일 오전 10시에 팀 미팅 일정 추가해줘\"";
@@ -185,18 +212,29 @@ public class GoogleService {
         return null;
     }
 
-    // 에러 처리 공통 메서드
+    // 에러 처리 공통 메서드 — 예외 원문(내부 URL·토큰 정보가 섞일 수 있음)은 서버 로그에만 남기고 사용자에게는 일반 문구만 준다
     private String handleGoogleError(String logMsg, Exception e, String actionName) {
-        log.error("{}: {}", logMsg, e.getMessage());
         String errMsg = e.getMessage() != null ? e.getMessage() : "";
         if (errMsg.contains("not connected") || errMsg.contains("401") || errMsg.contains("token")) {
+            log.warn("{} — 구글 연동 필요로 판단", logMsg, e);
             return "GOOGLE_NOT_CONNECTED";
         }
-        return actionName + " 중 오류가 발생했어요: " + errMsg;
+        log.error(logMsg, e);
+        return actionName + " 중 오류가 발생했어요. 잠시 후 다시 시도해 주세요.";
+    }
+
+    private String summarizeYoutube(String youtubeUrl) {
+        try {
+            return youtubeSummaryService.summarize(youtubeUrl);
+        } catch (Exception e) {
+            log.error("[handleGoogleAction] 유튜브 요약 실패", e);
+            return "유튜브 요약 중 오류가 발생했어요. 잠시 후 다시 시도해 주세요.";
+        }
     }
 
     // 메시지에서 URL 주소만 뽑아주는 것
     private String extractUrl(String message) {
+        if (message == null) return null;
         String[] words = message.split("\\s+");
         for (String word : words) {
             if (word.startsWith("http://") || word.startsWith("https://")) {

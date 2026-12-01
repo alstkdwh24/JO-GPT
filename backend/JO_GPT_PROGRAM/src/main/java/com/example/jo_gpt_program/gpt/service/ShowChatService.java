@@ -15,6 +15,8 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
@@ -149,13 +151,8 @@ public class ShowChatService {
 
                                         : null)
                         // 채팅방 생성 시각
-                        .showMyChatContents(chat.getMyChat() != null && !chat.getMyChat().isEmpty()
-                                ? chat.getMyChat().iterator().next().getMyChatContents()
-                                .replaceAll("\\s+", " ")
-                                .substring(0, Math.min(50, chat.getMyChat().iterator().next().getMyChatContents().length()))
-                                : null)
                         // 채팅방 목록에 미리보기로 보여줄 첫 번째 메시지 내용이다.
-
+                        .showMyChatContents(previewOf(chat.getMyChat()))
                         .build())
                 .sorted(Comparator.comparing(ShowChatDTO::getShowChatRegistration,  // 정렬기준 : 날짜 필드
                         Comparator.nullsLast(Comparator.naturalOrder())  // null이면 맨 뒤로
@@ -163,6 +160,24 @@ public class ShowChatService {
                 ).reversed()) // 최신순
                 .collect(Collectors.toCollection(LinkedHashSet:: new));
     }
+
+    private static final int PREVIEW_LENGTH = 50;
+
+    /* 미리보기: Set은 순서가 없으므로 키(TSID, 시간순 증가)가 가장 작은 = 가장 먼저 보낸 메시지로 고정한다.
+       공백 치환 뒤 길이가 줄어드므로 치환 결과 기준으로 자르고, 이모지(서로게이트 쌍)가 반으로 잘리지 않게 코드포인트 단위로 자른다. */
+    static String previewOf(Set<MyChat> myChats) {
+        if (myChats == null || myChats.isEmpty()) return null;
+        String contents = myChats.stream()
+                .filter(m -> m.getMyChatKey() != null)
+                .min(Comparator.comparing(MyChat::getMyChatKey))
+                .map(MyChat::getMyChatContents)
+                .orElse(null);
+        if (contents == null) return null;
+        String normalized = contents.replaceAll("\\s+", " ").trim();
+        if (normalized.codePointCount(0, normalized.length()) <= PREVIEW_LENGTH) return normalized;
+        return normalized.substring(0, normalized.offsetByCodePoints(0, PREVIEW_LENGTH));
+    }
+
     /* 채팅방 삭제 */
     @Transactional
     public void deleteChat(Long showChatKey) {
@@ -171,9 +186,33 @@ public class ShowChatService {
         // 이 방의 AI 답변으로 만든 RAG 문서와 대화 메모리도 함께 삭제 (지운 대화가 검색·프롬프트에 남지 않게)
         List<Long> gptChatKeys = showChat.getGptChat() == null ? List.of()
                 : showChat.getGptChat().stream().map(g -> g.getGptChatKey()).toList();
-        ragService.deleteByEntityIds(gptChatKeys);
-        chatMemory.clear(String.valueOf(showChatKey));
         showChatRepository.delete(showChat);
+        // Chroma·Redis는 DB 롤백에 같이 되돌릴 수 없으므로 DB 커밋이 끝난 뒤에 지운다
+        runAfterCommit(() -> {
+            ragService.deleteByEntityIds(gptChatKeys);
+            chatMemory.clear(String.valueOf(showChatKey));
+        }, showChatKey);
+    }
+
+    private void runAfterCommit(Runnable cleanup, Long showChatKey) {
+        Runnable safeCleanup = () -> {
+            try {
+                cleanup.run();
+            } catch (Exception e) {
+                // DB 삭제는 이미 커밋됨 — 응답을 실패로 바꾸지 않고 남은 외부 데이터만 로그로 알린다
+                log.error("[deleteChat] DB 삭제 후 외부 정리 실패 showChatKey={}", showChatKey, e);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    safeCleanup.run();
+                }
+            });
+        } else {
+            safeCleanup.run();
+        }
     }
 
 

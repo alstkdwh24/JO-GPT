@@ -13,6 +13,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -31,8 +32,18 @@ public class RagService {
     
     // memberKey: 문서 주인. 검색 때 본인 문서만 찾도록 metadata에 저장 (없으면 저장 안 함 — 주인 없는 문서는 아무도 못 찾게)
     public void saveDocument(String context, String source, String category, Long id, Long memberKey) {
+        saveDocument(context, source, category, id, memberKey, () -> true);
+    }
+
+    // stillExists: 원본(GptChat)이 아직 있는지. 비동기 저장이 채팅방 삭제(afterCommit RAG 정리)보다 늦게 끝나면
+    // 지운 대화가 벡터 DB에 남으므로, 요약 전과 벡터 저장 직전에 확인하고 없으면 건너뛴다
+    public void saveDocument(String context, String source, String category, Long id, Long memberKey, BooleanSupplier stillExists) {
         if (memberKey == null) {
             log.warn("[RAG 저장 생략] memberKey 없음 entityId={}", id);
+            return;
+        }
+        if (!stillExists.getAsBoolean()) {
+            log.info("[RAG 저장 생략] 원본이 이미 삭제됨 entityId={}", id);
             return;
         }
         String summary = chatClient.prompt()
@@ -40,7 +51,7 @@ public class RagService {
                 .user("다음 내용을 3줄로 요약해줘 검색에 잘 걸리도록 면사 키워드 등으로:\n\n" + context)
                 .call()// AI한테 요청을 보내는 것
                 .content(); // 응답 객체에서 텍스트만 꺼내는 것
-        log.info("summary: {}", summary);
+        log.info("[RAG 요약] entityId={}, 요약 길이={}", id, summary == null ? 0 : summary.length());
         // 벡터 DB에 문서를 저장하는 메서드, RAG에서 검색할 수 있도록 텍스트를 벡터로 변환하여 저장합니다.
         Map<String, Object> metadata = new HashMap<>();
         metadata.put("source", source);
@@ -53,6 +64,10 @@ public class RagService {
 
 
         assert summary != null;
+        if (!stillExists.getAsBoolean()) {
+            log.info("[RAG 저장 생략] 요약 중 원본이 삭제됨 entityId={}", id);
+            return;
+        }
         try {
             vectorStore.add(List.of(new Document(summary, metadata)));
             log.info("[RAG 저장 완료] documentCount={}", ++documentCount);

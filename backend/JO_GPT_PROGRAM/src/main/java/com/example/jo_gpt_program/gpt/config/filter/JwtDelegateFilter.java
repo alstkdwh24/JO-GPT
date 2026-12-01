@@ -89,7 +89,7 @@ public class JwtDelegateFilter extends OncePerRequestFilter {
                         new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     body = br.lines().collect(Collectors.joining());
                 }
-                log.debug("[JwtDelegateFilter] 응답 body={}", body);
+                log.debug("[JwtDelegateFilter] 응답 body 길이={}", body.length()); // 회원 정보라 본문은 남기지 않음
 
                 UserInfoDto userInfo = objectMapper.readValue(body, UserInfoDto.class);
                 SecurityContextHolder.getContext().setAuthentication(

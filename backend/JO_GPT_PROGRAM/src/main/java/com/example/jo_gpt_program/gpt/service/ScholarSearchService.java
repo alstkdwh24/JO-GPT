@@ -3,7 +3,6 @@ package com.example.jo_gpt_program.gpt.service;
 import com.example.jo_gpt_program.gpt.dto.MyChatDTO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
@@ -28,7 +27,7 @@ public class ScholarSearchService {
     private final RestTemplate restTemplate;
     private final ChatClient chatClient;
     private final VectorStore vectorStore;
-    private final ChatMemory chatMemory;
+    private final ChatResultService chatResultService;
 
     @Value("${tavily.api-key}")
     private String apiKey;
@@ -42,11 +41,11 @@ public class ScholarSearchService {
     @org.springframework.beans.factory.annotation.Value("${spring.search.cx}")
     private String searchCx;
 
-    public ScholarSearchService(RestTemplate restTemplate, ChatClient chatClient, VectorStore vectorStore, ChatMemory chatMemory) {
+    public ScholarSearchService(RestTemplate restTemplate, ChatClient chatClient, VectorStore vectorStore, ChatResultService chatResultService) {
         this.restTemplate = restTemplate;
         this.chatClient = chatClient;
         this.vectorStore = vectorStore;
-        this.chatMemory = chatMemory;
+        this.chatResultService = chatResultService;
     }
 
     // Google Custom Search API
@@ -74,7 +73,8 @@ public class ScholarSearchService {
                             item.getOrDefault("link", "")))
                     .collect(Collectors.joining("\n---\n"));
         } catch (Exception e) {
-            log.error("웹 검색 실패: {}", e.getMessage());
+            // 예외 메시지에 요청 URL(검색 API 키 포함)이 들어갈 수 있어 예외 종류만 남긴다
+            log.warn("웹 검색 실패: {}", e.getClass().getSimpleName());
             return "";
         }
     }
@@ -112,7 +112,7 @@ public class ScholarSearchService {
                     .collect(Collectors.joining("\n---\n"));
 
         } catch (Exception e) {
-            log.error("Semantic Scholar 검색 실패: {}", e.getMessage());
+            log.warn("Semantic Scholar 검색 실패: {}", e.getClass().getSimpleName());
             return "";
         }
     }
@@ -138,6 +138,11 @@ public class ScholarSearchService {
                 newsResults.isEmpty() ? "뉴스 없음" : newsResults,
                 customPrompt != null ? customPrompt : "친절하고 학술적으로 답변하세요.");
 
+        return askAndSave(dto, model, systemPrompt);
+    }
+
+    /* 학술 검색 두 경로 공통: LLM 호출 후 일반 채팅(GeminiService)과 같은 경로로 저장 (질문=User, 답=Assistant, 답은 DB) */
+    private String askAndSave(MyChatDTO dto, String model, String systemPrompt) {
         String response = chatClient.prompt()
                 .system(systemPrompt)
                 .user(dto.getMyChatContents())
@@ -153,8 +158,7 @@ public class ScholarSearchService {
                 .call()
                 .content();
 
-        chatMemory.add(dto.getShowChatKey().toString(),
-                UserMessage.builder().text(response).build());
+        chatResultService.save(dto.getShowChatKey(), UserMessage.builder().text(dto.getMyChatContents()).build(), response);
         return response;
     }
 
@@ -199,27 +203,12 @@ public class ScholarSearchService {
                         newsResults.isEmpty() ? "뉴스 없음" : newsResults,
                         customPrompt != null ? customPrompt : "친절하고 학술적으로 답변하세요.");
 
-        String response = chatClient.prompt()
-                .system(systemPrompt)
-                .user(dto.getMyChatContents())
-                .options(GoogleGenAiChatOptions.builder()
-                        .model(model)
-                        .temperature(0.7)
-                        .maxOutputTokens(6024)
-                        .topP(0.9)
-                        .topK(100)
-                        .build())
-                .call()
-                .content();
-        chatMemory.add(dto.getShowChatKey().toString(),
-                UserMessage.builder().text(response).build());
-
-        return response;
+        return askAndSave(dto, model, systemPrompt);
     }
 
     public String searchWithTavily(String query){
-        if(query.length() > 400) return "";
-        RestTemplate restTemplate = new RestTemplate();
+        if(query == null || query.length() > 400) return "";
+        // 타임아웃이 설정된 공용 RestTemplate 빈 사용 (요청마다 새로 만들지 않음)
 
         // 1. HTTP 헤더 설정 (우리는 JSON형식으로 대화할 것이라고 선언)
         HttpHeaders headers = new HttpHeaders();
@@ -240,7 +229,7 @@ public class ScholarSearchService {
             return response.getBody();
         }catch(Exception e){
 
-            log.error("Tavily 검색 실패: {}", e.getMessage());
+            log.warn("Tavily 검색 실패: {}", e.getClass().getSimpleName());
             return "";
         }
     }

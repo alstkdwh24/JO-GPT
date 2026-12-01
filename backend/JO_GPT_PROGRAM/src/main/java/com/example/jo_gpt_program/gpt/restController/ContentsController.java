@@ -9,10 +9,12 @@ import com.example.jo_gpt_program.gpt.dto.ShowChatDTO;
 import com.example.jo_gpt_program.gpt.service.*;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
@@ -165,6 +167,7 @@ public class ContentsController {
     @PostMapping("/getScholarContents")
     public ResponseEntity<String> postMethodName(@RequestBody MyChatDTO dto,
                                                  @RequestHeader(value = "X-Model", required = false) String requestedModel) {
+        requireShowChatKey(dto);
         String model = llmModelPolicy.resolve(requestedModel);
         showChatService.checkOwner(dto.getShowChatKey());
         String response = scholarSearchService.sendWithScholar(dto, model, dto.getCustomPrompt());
@@ -176,10 +179,18 @@ public class ContentsController {
     public ResponseEntity<String> getGptRagScholarContents(
             @RequestBody MyChatDTO dto,
             @RequestHeader(value = "X-Model", required = false) String requestedModel) {
+        requireShowChatKey(dto);
         String model = llmModelPolicy.resolve(requestedModel);
         showChatService.checkOwner(dto.getShowChatKey());
         String response = scholarSearchService.sendWithRagAndScholar(dto, model, dto.getCustomPrompt(), getMemberKey());
         return ResponseEntity.ok(response);
+    }
+
+    /* 학술 검색은 기존 채팅방에 답을 저장하므로 채팅방 키가 필수 (없으면 LLM 호출 전에 400) */
+    private void requireShowChatKey(MyChatDTO dto) {
+        if (dto == null || dto.getShowChatKey() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "showChatKey가 필요합니다.");
+        }
     }
 
 

@@ -12,6 +12,7 @@ import org.springframework.ai.embedding.EmbeddingResponse;
 
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.time.Duration;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
@@ -33,7 +34,7 @@ public class GeminiRestEmbeddingModel implements EmbeddingModel {
 
     public GeminiRestEmbeddingModel(String apiKey) {
         this.apiKey = apiKey;
-        this.httpClient = HttpClient.newHttpClient();
+        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         this.objectMapper = new ObjectMapper();
     }
 
@@ -77,6 +78,7 @@ public class GeminiRestEmbeddingModel implements EmbeddingModel {
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(json))
+                .timeout(Duration.ofSeconds(30))
                 .build();
 
         HttpResponse<String> response =
