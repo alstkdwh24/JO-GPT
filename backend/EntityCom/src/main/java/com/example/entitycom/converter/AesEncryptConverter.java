@@ -2,7 +2,6 @@ package com.example.entitycom.converter;
 
 import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Converter;
-import lombok.extern.slf4j.Slf4j;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -21,11 +20,13 @@ import java.util.Base64;
  *   키: 환경변수 CHAT_ENCRYPT_KEY_V2 = base64로 인코딩한 32바이트 (예: openssl rand -base64 32)
  *
  * legacy (기존 데이터 읽기용): AES-CBC + 고정 IV, 키가 코드 기본값이라 사실상 공개된 상태.
- *   기존 행을 읽기 위해서만 남겨 둠. 행이 다시 저장되면 v2로 바뀜.
+ *   기존 행을 읽기 위해서만 남겨 둠. 새로 저장할 때는 쓰지 않고, 행이 다시 저장되면 v2로 바뀜.
+ *
+ * CHAT_ENCRYPT_KEY_V2가 없으면 서버가 뜨지 않는다. 예전엔 경고만 남기고 legacy로 저장했는데,
+ * 그러면 새 데이터까지 공개된 키·고정 IV로 저장돼 암호화가 사실상 무의미해지기 때문.
  *
  * 주의: v2는 같은 평문도 매번 다른 암호문이 되므로 암호화 컬럼으로 = 조회(findByXxx)는 불가.
  */
-@Slf4j
 @Converter
 public class AesEncryptConverter implements AttributeConverter<String, String> {
 
@@ -35,6 +36,7 @@ public class AesEncryptConverter implements AttributeConverter<String, String> {
     private static final int GCM_TAG_BITS = 128;
 
     private static final String LEGACY_ALGORITHM = "AES/CBC/PKCS5Padding";
+    private static final int LEGACY_BLOCK = 16;
     private static final byte[] LEGACY_KEY = toBytes(System.getenv().getOrDefault("CHAT_ENCRYPT_KEY", "JoGptDefaultKey1234567890123456"), 32);
     private static final byte[] LEGACY_IV = toBytes(System.getenv().getOrDefault("CHAT_ENCRYPT_IV", "JoGptDefaultIV12"), 16);
 
@@ -42,12 +44,19 @@ public class AesEncryptConverter implements AttributeConverter<String, String> {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private static byte[] loadV2Key() {
-        String encoded = System.getenv("CHAT_ENCRYPT_KEY_V2");
+        return parseV2Key(System.getenv("CHAT_ENCRYPT_KEY_V2"));
+    }
+
+    static byte[] parseV2Key(String encoded) {
         if (encoded == null || encoded.isBlank()) {
-            log.warn("[AesEncryptConverter] CHAT_ENCRYPT_KEY_V2 미설정 → 예전(고정 IV·기본키) 방식으로 저장합니다. 운영에서는 반드시 설정하세요.");
-            return null;
+            throw new IllegalStateException("CHAT_ENCRYPT_KEY_V2가 설정되지 않았습니다. base64로 인코딩한 32바이트 키를 설정하세요 (예: openssl rand -base64 32).");
         }
-        byte[] key = Base64.getDecoder().decode(encoded.trim());
+        byte[] key;
+        try {
+            key = Base64.getDecoder().decode(encoded.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("CHAT_ENCRYPT_KEY_V2가 base64 형식이 아닙니다.", e);
+        }
         if (key.length != 32) {
             throw new IllegalStateException("CHAT_ENCRYPT_KEY_V2는 base64로 인코딩한 32바이트여야 합니다. 현재 " + key.length + "바이트");
         }
@@ -65,8 +74,6 @@ public class AesEncryptConverter implements AttributeConverter<String, String> {
     public String convertToDatabaseColumn(String plainText) {
         if (plainText == null) return null;
         try {
-            if (V2_KEY == null) return encryptLegacy(plainText);
-
             byte[] iv = new byte[GCM_IV_LENGTH];
             RANDOM.nextBytes(iv);
             Cipher cipher = Cipher.getInstance(V2_ALGORITHM);
@@ -83,9 +90,6 @@ public class AesEncryptConverter implements AttributeConverter<String, String> {
     public String convertToEntityAttribute(String cipherText) {
         if (cipherText == null) return null;
         if (cipherText.startsWith(V2_PREFIX)) {
-            if (V2_KEY == null) {
-                throw new IllegalStateException("v2 암호문인데 CHAT_ENCRYPT_KEY_V2가 설정되지 않았습니다.");
-            }
             try {
                 byte[] data = Base64.getDecoder().decode(cipherText.substring(V2_PREFIX.length()));
                 Cipher cipher = Cipher.getInstance(V2_ALGORITHM);
@@ -97,19 +101,22 @@ public class AesEncryptConverter implements AttributeConverter<String, String> {
                 throw new IllegalStateException("복호화 실패(v2)", e);
             }
         }
+        // legacy 암호문은 base64(AES 블록 16바이트의 배수). 그 모양이 아니면 암호화 전에 저장된 평문이라 그대로 반환
+        byte[] raw;
+        try {
+            raw = Base64.getDecoder().decode(cipherText);
+        } catch (IllegalArgumentException e) {
+            return cipherText;
+        }
+        if (raw.length == 0 || raw.length % LEGACY_BLOCK != 0) return cipherText;
         try {
             Cipher cipher = Cipher.getInstance(LEGACY_ALGORITHM);
             cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(LEGACY_KEY, "AES"), new IvParameterSpec(LEGACY_IV));
-            return new String(cipher.doFinal(Base64.getDecoder().decode(cipherText)), StandardCharsets.UTF_8);
+            return new String(cipher.doFinal(raw), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            // 기존 평문 데이터(암호화 전)는 그대로 반환
-            return cipherText;
+            // 암호문 모양인데 풀리지 않음 = CHAT_ENCRYPT_KEY/IV가 바뀌었거나 값이 손상됨.
+            // 예전처럼 암호문을 평문인 척 돌려주면 화면에 암호문이 보이고, 다시 저장될 때 그 암호문이 v2로 "평문"처럼 굳어 버림
+            throw new IllegalStateException("복호화 실패(legacy): 키가 바뀌었거나 값이 손상됐습니다.", e);
         }
-    }
-
-    private static String encryptLegacy(String plainText) throws Exception {
-        Cipher cipher = Cipher.getInstance(LEGACY_ALGORITHM);
-        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(LEGACY_KEY, "AES"), new IvParameterSpec(LEGACY_IV));
-        return Base64.getEncoder().encodeToString(cipher.doFinal(plainText.getBytes(StandardCharsets.UTF_8)));
     }
 }

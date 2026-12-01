@@ -2,7 +2,9 @@ package com.example.memberssecurity.security.config.handler;
 
 import com.example.entitycom.entity.member.Members;
 import com.example.memberssecurity.member.service.MemberService;
+import com.example.memberssecurity.member.service.ElectronLoginCodeService;
 import com.example.memberssecurity.member.service.RefreshTokenService;
+import com.example.memberssecurity.security.config.filter.ClientTypeFilter;
 import com.example.memberssecurity.security.config.dto.social.dto.*;
 import com.example.memberssecurity.security.config.jwt.JWTUtils;
 import com.example.memberssecurity.security.config.jwt.TokenCookies;
@@ -10,10 +12,12 @@ import com.example.memberssecurity.security.config.jwt.TokenPair;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.user.OAuth2User;
@@ -34,6 +38,7 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
     private final MemberService memberService;
     private final RefreshTokenService refreshTokenService;
     private final TokenCookies tokenCookies;
+    private final ElectronLoginCodeService electronLoginCodeService;
 
     @Value("${spring.frontend.url}")
     private String frontendUrl;
@@ -49,26 +54,39 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
         }
 
         SocialUserInfo userInfo = getSocialUserInfo(oauthToken);
-        MemberService.OAuthResult result = memberService.upsertOAuthUser(userInfo);
+        MemberService.OAuthResult result;
+        try {
+            result = memberService.upsertOAuthUser(userInfo);
+        } catch (DataIntegrityViolationException e) {
+            // 같은 계정의 동시 첫 로그인: 다른 요청이 먼저 가입시켰으므로 한 번 더 조회하면 기존 회원으로 처리됨
+            log.info("OAuth 가입 유니크 충돌(동시 첫 로그인 추정), 기존 회원으로 다시 조회");
+            try {
+                result = memberService.upsertOAuthUser(userInfo);
+            } catch (DataIntegrityViolationException retryFail) {
+                response.sendError(HttpServletResponse.SC_CONFLICT, "이미 처리 중인 가입 요청입니다. 다시 로그인해 주세요.");
+                return;
+            }
+        }
         Members member = result.member();
         log.debug("OAuth2 로그인 성공: member={}, isNew={}", member, result.isNew());
-
-        // access 30분 + refresh 14일(Redis 저장·회전)
-        TokenPair tokens = refreshTokenService.issue(member.getMemberKey(), member.getRole());
-        tokenCookies.write(response, tokens);
-        String accessToken = tokens.accessToken();
-        String refreshToken = tokens.refreshToken();
 
         String tempMemberId = userInfo.getProvider() + "_" + userInfo.getProviderId();
         boolean needsNickname = result.isNew() || tempMemberId.equals(result.member().getNickname());
 
-        String clientType = (String) request.getSession().getAttribute("client");
-        boolean isElectron = "electron".equals(clientType);
-        request.getSession().removeAttribute("client");
+        HttpSession session = request.getSession();
+        boolean isElectron = "electron".equals(session.getAttribute(ClientTypeFilter.ATTR_CLIENT));
+        String codeChallenge = (String) session.getAttribute(ClientTypeFilter.ATTR_CODE_CHALLENGE);
+        session.removeAttribute(ClientTypeFilter.ATTR_CLIENT);
+        session.removeAttribute(ClientTypeFilter.ATTR_CODE_CHALLENGE);
 
         String redirectUrl;
         if (isElectron) {
-            redirectUrl = "jo-gpt://auth?token=" + accessToken + "&refreshtoken=" + refreshToken;
+            // 토큰을 주소에 싣지 않음: 60초 일회용 코드만 보내고, Electron이 verifier와 함께 POST /login/electron/exchange로 바꿈
+            if (!ElectronLoginCodeService.isValidChallenge(codeChallenge)) {
+                response.sendRedirect("jo-gpt://auth?error=invalid_request");
+                return;
+            }
+            redirectUrl = "jo-gpt://auth?code=" + electronLoginCodeService.issue(member.getMemberKey(), codeChallenge);
             if (needsNickname) {
                 redirectUrl += "&needsNickname=true";
                 if ("naver".equals(userInfo.getProvider())) {
@@ -79,6 +97,9 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
                 }
             }
         } else {
+            // access 30분 + refresh 14일(Redis 저장·회전)
+            TokenPair tokens = refreshTokenService.issue(member.getMemberKey(), member.getRole());
+            tokenCookies.write(response, tokens);
             redirectUrl = frontendUrl + (needsNickname ? "?needsNickname=true" : "");
             if (needsNickname) {
                 redirectUrl += "&needsNickname=true";
@@ -91,7 +112,7 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
             }
         }
         response.sendRedirect(redirectUrl);
-        log.debug("OAuth2 로그인 후 리다이렉트 electron={}", isElectron); // 토큰은 로그에 남기지 않음
+        log.debug("OAuth2 로그인 후 리다이렉트 electron={}", isElectron); // 토큰·코드는 로그에 남기지 않음
     }
 
     private static @NonNull SocialUserInfo getSocialUserInfo(OAuth2AuthenticationToken oauthToken) {

@@ -19,5 +19,10 @@ RUN chmod +x gradlew && ./gradlew :MembersSecurity:bootJar --no-daemon
 FROM amazoncorretto:17-alpine-jdk
 COPY --from=builder /workspace/backend/MembersSecurity/build/libs/*.jar app.jar
 EXPOSE 8086
+# 실행 시 필요한 환경변수: CHAT_ENCRYPT_KEY_V2 (base64 32바이트, 닉네임·채팅 컬럼 암호화 키)
+# 없으면 서버가 시작하지 않는다(AesEncryptConverter). 이미지에 값을 굽지 말고 실행할 때 이름만 넘긴다:
+#   docker run -e CHAT_ENCRYPT_KEY_V2 ...        (값은 실행하는 셸의 환경변수에서 읽음)
+#   compose: environment: [CHAT_ENCRYPT_KEY_V2]  또는  CHAT_ENCRYPT_KEY_V2: ${CHAT_ENCRYPT_KEY_V2:?not set}
+# MembersSecurity와 JO_GPT_PROGRAM은 반드시 같은 값을 써야 서로 저장한 데이터를 읽을 수 있다.
 # -Dspring.config.location=classpath:/com/example/memberssecurity/ 이 경로에서만 yml을 찾아라하고 스프링에 알려주는 것이다.
 ENTRYPOINT ["java", "-jar", "-Dspring.config.name=membersSecurity-application", "/app.jar"]

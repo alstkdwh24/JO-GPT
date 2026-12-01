@@ -3,13 +3,12 @@ import CONFIG from '../config/config';
 // Electron 환경에서는 외부 브라우저로 소셜 로그인 → 딥링크(jo-gpt://)로 토큰 수신
 export default function LoginModal({ onClose }) {
     const handleSocialLogin = (provider) => {
-        // Electron 환경이면 ?client=electron 붙여서 백엔드에 알림
-        const clientParam = window.electronAPI?.isElectron ? '?client=electron' : '';
-        const url = `${CONFIG.API_BASE_URL}/oauth2/authorization/${provider}${clientParam}`;
+        const url = `${CONFIG.API_BASE_URL}/oauth2/authorization/${provider}`;
 
-        if (window.electronAPI?.isElectron) {
-            // Electron: 외부 브라우저로 열기 (OAuth2 보안 정책 때문에 내부 창에서는 막힘)
-            window.electronAPI.openExternal(url);
+        if (window.electronAPI?.startSocialLogin) {
+            // Electron: 메인 프로세스가 client=electron·PKCE challenge를 붙여 외부 브라우저로 연다
+            // (OAuth2 보안 정책 때문에 내부 창에서는 막힘, 토큰은 딥링크 코드를 교환해 받음)
+            window.electronAPI.startSocialLogin(url);
             onClose(); // 모달 닫기
         } else {
             // 웹: 현재 창에서 이동

@@ -99,6 +99,10 @@ public class MemberService implements UserDetailsService {
         return null;
     }
 
+    // members와 auth_providers를 한 트랜잭션으로 저장 (예전엔 members만 저장되고 auth_providers 저장이 실패할 수 있었음)
+    // 같은 계정의 동시 첫 로그인은 exists 확인을 둘 다 통과할 수 있음 → members.member_id 유니크 제약이 있으면
+    // 커밋 시점에 DataIntegrityViolationException이 나고, 호출 측(OAuth2LoginSuccessHandler)이 처리한다.
+    @Transactional
     public OAuthResult upsertOAuthUser(SocialUserInfo userInfo) {
         String memberId = userInfo.getProvider() + "_" + userInfo.getProviderId();
 

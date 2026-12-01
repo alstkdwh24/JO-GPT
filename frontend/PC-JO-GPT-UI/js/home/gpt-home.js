@@ -10,10 +10,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const url = button.getAttribute('data-url');
                 if (url) {
                     // window.electronAPI가 정상적으로 로드되었는지 확인 후 실행
-                    if (window && window.electronAPI && typeof window.electronAPI.openExternal === 'function') {
-                        window.electronAPI.openExternal(url);
+                    if (window && window.electronAPI && typeof window.electronAPI.startSocialLogin === 'function') {
+                        window.electronAPI.startSocialLogin(url);
                     } else {
-                        console.error("Electron API (openExternal)를 사용할 수 없습니다.");
+                        console.error("Electron API (startSocialLogin)를 사용할 수 없습니다.");
                         // 브라우저 환경을 대비한 폴백 (필요 시)
                         // window.open(url, '_blank');
                     }
@@ -74,10 +74,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 2. Electron 인증 성공 리스너 설정
     if (window.electronAPI && window.electronAPI.onAuthSuccess) {
-        window.electronAPI.onAuthSuccess(async (token) => {
+        window.electronAPI.onAuthSuccess(async (payload) => {
+            const token = payload && payload.token; // index.js가 { token, needsNickname, socialNickname }로 보냄
             if (token) {
-                
-                console.log("토큰 수신:", token);
                 localStorage.setItem('ACCESS_TOKEN', token);
 
                 // 암호화 파일로도 저장 (자동 로그인 용) 앱을 껏다 켜도 getToken으로 암호화된 토큰을 복구해서 자동 로그인이 가능해진다.

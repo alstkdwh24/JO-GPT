@@ -7,9 +7,11 @@ logoutButton.onclick = function (event) {
 
     //로그아웃 요청
     $.ajax({
-        type: 'GET',
+        type: 'POST', // 서버가 POST만 받음
         url: 'http://localhost:8086/login/logout',
         xhrFields: { withCredentials: true }, // 쿠키 포함 확인
+        // Electron은 쿠키 대신 저장한 access 토큰을 씀 → 서버가 이 기기 로그인(계열)만 지울 수 있게 보냄
+        headers: localStorage.getItem('ACCESS_TOKEN') ? { 'Authorization': 'Bearer ' + localStorage.getItem('ACCESS_TOKEN') } : {},
         success: function (response) {
             localStorage.removeItem('ACCESS_TOKEN');
             localStorage.removeItem("showChat");
