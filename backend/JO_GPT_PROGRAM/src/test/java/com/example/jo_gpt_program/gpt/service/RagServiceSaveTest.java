@@ -1,11 +1,16 @@
 package com.example.jo_gpt_program.gpt.service;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.filter.Filter;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
@@ -42,5 +47,24 @@ class RagServiceSaveTest {
         ragService.saveDocument("답", "chat", "대화", 55L, 1L, () -> true);
 
         verify(vectorStore).add(anyList());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 저장한_문서에_검색_필터와_같은_memberKey가_들어간다() {
+        when(chatClient.prompt().user(anyString()).call().content()).thenReturn("요약");
+        ArgumentCaptor<List<Document>> saved = ArgumentCaptor.forClass(List.class);
+
+        ragService.saveDocument("답", "chat", "대화", 55L, 7L, () -> true);
+
+        verify(vectorStore).add(saved.capture());
+        Document doc = saved.getValue().get(0);
+        assertEquals("7", doc.getMetadata().get("memberKey"));
+
+        // 검색 필터가 보는 키·값과 똑같아야 한다
+        Filter.Expression filter = RagService.memberFilter(7L);
+        Filter.Key key = (Filter.Key) filter.left();
+        Filter.Value value = (Filter.Value) filter.right();
+        assertEquals(doc.getMetadata().get(key.key()), value.value());
     }
 }
