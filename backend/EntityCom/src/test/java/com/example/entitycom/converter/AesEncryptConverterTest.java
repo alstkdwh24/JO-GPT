@@ -56,6 +56,29 @@ class AesEncryptConverterTest {
     }
 
     @Test
+    void base64가_아니거나_블록_길이가_안_맞는_값은_평문으로_보고_그대로_돌려준다() {
+        assertThat(converter.convertToEntityAttribute("google_1234567890")).isEqualTo("google_1234567890"); // '_'는 base64 문자가 아님
+        assertThat(converter.convertToEntityAttribute("abc")).isEqualTo("abc");                             // base64 길이 아님
+        assertThat(converter.convertToEntityAttribute("aGVsbG8=")).isEqualTo("aGVsbG8=");                   // base64지만 5바이트
+        assertThat(converter.convertToEntityAttribute("")).isEqualTo("");
+    }
+
+    @Test
+    void legacy_암호문_모양인데_키가_달라_풀리지_않으면_암호문을_돌려주지_않고_실패한다() throws Exception {
+        assumeTrue(System.getenv("CHAT_ENCRYPT_KEY") == null && System.getenv("CHAT_ENCRYPT_IV") == null);
+        // 다른 키로 암호화한 값 = 운영에서 CHAT_ENCRYPT_KEY가 바뀐 상황
+        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        cipher.init(Cipher.ENCRYPT_MODE,
+                new SecretKeySpec(Arrays.copyOf("AnotherKeyAnotherKeyAnotherKey12".getBytes(StandardCharsets.UTF_8), 32), "AES"),
+                new IvParameterSpec("JoGptDefaultIV12".getBytes(StandardCharsets.UTF_8)));
+        String otherKey = Base64.getEncoder().encodeToString(cipher.doFinal("hello world, this is secret".getBytes(StandardCharsets.UTF_8)));
+
+        assertThatThrownBy(() -> converter.convertToEntityAttribute(otherKey))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("legacy");
+    }
+
+    @Test
     void 위변조된_v2_값은_실패한다() {
         String enc = converter.convertToDatabaseColumn("secret");
         byte[] raw = Base64.getDecoder().decode(enc.substring(3));

@@ -36,6 +36,7 @@ public class AesEncryptConverter implements AttributeConverter<String, String> {
     private static final int GCM_TAG_BITS = 128;
 
     private static final String LEGACY_ALGORITHM = "AES/CBC/PKCS5Padding";
+    private static final int LEGACY_BLOCK = 16;
     private static final byte[] LEGACY_KEY = toBytes(System.getenv().getOrDefault("CHAT_ENCRYPT_KEY", "JoGptDefaultKey1234567890123456"), 32);
     private static final byte[] LEGACY_IV = toBytes(System.getenv().getOrDefault("CHAT_ENCRYPT_IV", "JoGptDefaultIV12"), 16);
 
@@ -100,13 +101,22 @@ public class AesEncryptConverter implements AttributeConverter<String, String> {
                 throw new IllegalStateException("복호화 실패(v2)", e);
             }
         }
+        // legacy 암호문은 base64(AES 블록 16바이트의 배수). 그 모양이 아니면 암호화 전에 저장된 평문이라 그대로 반환
+        byte[] raw;
+        try {
+            raw = Base64.getDecoder().decode(cipherText);
+        } catch (IllegalArgumentException e) {
+            return cipherText;
+        }
+        if (raw.length == 0 || raw.length % LEGACY_BLOCK != 0) return cipherText;
         try {
             Cipher cipher = Cipher.getInstance(LEGACY_ALGORITHM);
             cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(LEGACY_KEY, "AES"), new IvParameterSpec(LEGACY_IV));
-            return new String(cipher.doFinal(Base64.getDecoder().decode(cipherText)), StandardCharsets.UTF_8);
+            return new String(cipher.doFinal(raw), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            // 기존 평문 데이터(암호화 전)는 그대로 반환
-            return cipherText;
+            // 암호문 모양인데 풀리지 않음 = CHAT_ENCRYPT_KEY/IV가 바뀌었거나 값이 손상됨.
+            // 예전처럼 암호문을 평문인 척 돌려주면 화면에 암호문이 보이고, 다시 저장될 때 그 암호문이 v2로 "평문"처럼 굳어 버림
+            throw new IllegalStateException("복호화 실패(legacy): 키가 바뀌었거나 값이 손상됐습니다.", e);
         }
     }
 }
