@@ -72,7 +72,7 @@ public class JWTFilter extends OncePerRequestFilter {
         } catch (ExpiredJwtException e) {
             log.debug("JWT 만료 → refresh 회전 시도");
 
-            // Redis에 저장된 refresh와 대조·회전 (재사용 감지 시 세션 전체 폐기)
+            // Redis에 저장된 refresh와 대조·회전 (재사용 감지 시 그 기기 계열만 폐기)
             Optional<TokenPair> rotated = refreshTokenService.rotate(TokenCookies.read(request, TokenCookies.REFRESH));
             if (rotated.isEmpty()) {
                 writeErrorResponse(response, "{\"code\":\"EXPIRED_TOKEN\",\"message\":\"토큰이 만료되었습니다.\"}");

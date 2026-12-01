@@ -24,7 +24,7 @@ public class RefreshController {
     @PostMapping("/login/refresh")
     public ResponseEntity<String> refreshToken(HttpServletRequest request, HttpServletResponse response) {
 
-        // Redis에 저장된 refresh와 대조·회전 (재사용 감지 시 세션 전체 폐기)
+        // Redis에 저장된 refresh와 대조·회전 (재사용 감지 시 그 기기 계열만 폐기)
         Optional<TokenPair> rotated = refreshTokenService.rotate(TokenCookies.read(request, TokenCookies.REFRESH));
         if (rotated.isEmpty()) return ResponseEntity.status(401).build();
         tokenCookies.write(response, rotated.get());

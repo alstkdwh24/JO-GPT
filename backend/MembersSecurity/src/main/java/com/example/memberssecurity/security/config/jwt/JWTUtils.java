@@ -29,6 +29,7 @@ public class JWTUtils {
     public static final String TYPE_REFRESH = "refresh";
 
     private static final String BLACKLIST_PREFIX = "BLACKLIST:";
+    private static final String CLAIM_FAMILY = "fid";
 
     private final SecretKey secretKey;
     private final RedisTemplate<String, String> redisTemplate;
@@ -39,21 +40,24 @@ public class JWTUtils {
         this.redisTemplate = redisTemplate;
     }
 
-    public String createAccessToken(Long memberKey, Role role) {
-        return build(memberKey, role, TYPE_ACCESS, ACCESS_TTL);
+    // familyId: 로그인 한 번(기기·세션 하나)마다 새로 만드는 값. refresh 회전 동안 유지되고,
+    // access에도 넣어 refresh 쿠키가 없는 클라이언트(Electron)도 로그아웃 때 자기 계열만 지울 수 있게 함
+    public String createAccessToken(Long memberKey, Role role, String familyId) {
+        return build(memberKey, role, TYPE_ACCESS, ACCESS_TTL, familyId);
     }
 
-    public String createRefreshToken(Long memberKey, Role role) {
-        return build(memberKey, role, TYPE_REFRESH, REFRESH_TTL);
+    public String createRefreshToken(Long memberKey, Role role, String familyId) {
+        return build(memberKey, role, TYPE_REFRESH, REFRESH_TTL, familyId);
     }
 
-    private String build(Long memberKey, Role role, String type, Duration ttl) {
+    private String build(Long memberKey, Role role, String type, Duration ttl, String familyId) {
         Date now = new Date();
         return Jwts.builder()
                 .id(UUID.randomUUID().toString())   // jti: 블랙리스트 키로 사용
                 .claim("memberId", memberKey)
                 .claim("role", role.name())
                 .claim("type", type)
+                .claim(CLAIM_FAMILY, familyId)
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + ttl.toMillis()))
                 .signWith(secretKey)
@@ -86,6 +90,11 @@ public class JWTUtils {
 
     public static Long memberKey(Claims claims) {
         return claims.get("memberId", Long.class);
+    }
+
+    // 계열 도입 전에 발급된 토큰은 null
+    public static String familyId(Claims claims) {
+        return claims.get(CLAIM_FAMILY, String.class);
     }
 
     public static Role role(Claims claims) {
