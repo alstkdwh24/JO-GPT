@@ -27,7 +27,7 @@ public class GoogleApiService {
 
     private final ConnectedAccountsRepository connectedAccountsRepository;
     private final RedisTemplate<String, Object> redisTemplate;
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate; // 타임아웃이 설정된 공용 빈 (RestTemplateConfig)
 
     @Value("${google.client-id}")
     private String clientId;

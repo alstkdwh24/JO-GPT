@@ -30,8 +30,14 @@ public class GoogleService {
         this.connectedAccountsRepository = connectedAccountsRepository;
     }
 
-    // AI로 사용자 의도 분류 (Google API 호출 여부 판단)
-    private String classifyIntent(String userMessage) {
+    private static final String PLACE_PREFIX = "PLACE=";
+
+    /* reply: 구글 기능으로 처리한 답 (null이면 일반 답변으로 진행)
+       place: 의도 분류 때 같이 받은 지도 장소 (null이면 묻지 않았거나 형식이 깨져 판단 못 함 → 호출 측이 따로 추출) */
+    public record GoogleActionResult(String reply, String place) {}
+
+    // AI로 사용자 의도 분류 (Google API 호출 여부 판단). placeRules가 있으면 둘째 줄에 장소도 같이 받는다(LLM 호출 1번으로 합침)
+    private String classifyIntent(String userMessage, String placeRules) {
         String prompt = "다음 중 하나만 출력해. 절대 다른 말 하지 마.\n" +
                 "CALENDAR_ADD / CALENDAR_VIEW / MAIL_SEND / MAIL_VIEW / YOUTUBE / NONE\n\n" +
                 "규칙:\n" +
@@ -40,22 +46,53 @@ public class GoogleService {
                 "- 메일/이메일 보내기 → MAIL_SEND\n" +
                 "- 메일/이메일 확인, 최근 메일 → MAIL_VIEW\n" +
                 "- 유튜브 요약, youtube URL → YOUTUBE\n" +
-                "- 그 외 → NONE\n\n" +
-                "메시지: " + userMessage;
-        return modelCall(chatModel, prompt).trim().toUpperCase();
+                "- 그 외 → NONE\n\n";
+        if (placeRules != null) {
+            prompt += "그리고 둘째 줄에 " + PLACE_PREFIX + " 뒤에 메시지에서 지도 검색할 장소명을 아래 규칙대로 써.\n" +
+                    "출력 예시:\nNONE\n" + PLACE_PREFIX + "홍대 카페\n\n" + placeRules + "\n";
+        }
+        String result = modelCall(chatModel, prompt + "메시지: " + userMessage);
+        return result == null ? "NONE" : result.trim();
+    }
+
+    // 장소 추출 결과 정리 (따옴표·콜론·대괄호 제거, 비면 NONE)
+    static String cleanPlace(String raw) {
+        if (raw == null) return "NONE";
+        String cleaned = raw.trim().replaceAll("[\"':\\[\\]]", "").trim();
+        return cleaned.isEmpty() ? "NONE" : cleaned;
+    }
+
+    private static String parsePlace(String[] lines) {
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.toUpperCase().startsWith(PLACE_PREFIX)) {
+                return cleanPlace(trimmed.substring(PLACE_PREFIX.length()));
+            }
+        }
+        return null;
     }
 
     // 구글 서비스 처리 메서드
     public String handleGoogleAction(String userMessage, Long memberKey, List<MyChatDTO.FilePartDTO> files, List<MyChatDTO.FilePartDTO> dtoFiles) {
+        return handleGoogleAction(userMessage, memberKey, files, dtoFiles, null).reply();
+    }
+
+    public GoogleActionResult handleGoogleAction(String userMessage, Long memberKey, List<MyChatDTO.FilePartDTO> files, List<MyChatDTO.FilePartDTO> dtoFiles, String placeRules) {
 
         // 유튜브는 URL 있으면 바로 처리 (intent 분류 전)
         String youtubeUrl = extractUrl(userMessage);
         if (youtubeUrl != null && (youtubeUrl.contains("youtube") || youtubeUrl.contains("youtu.be"))) {
-            return summarizeYoutube(youtubeUrl);
+            return new GoogleActionResult(summarizeYoutube(youtubeUrl), null);
         }
 
-        // AI로 의도 파악
-        String intent = classifyIntent(userMessage);
+        // AI로 의도 파악 (첫 줄 = 의도, placeRules가 있으면 PLACE= 줄 = 장소)
+        String[] lines = classifyIntent(userMessage, placeRules).split("\\R");
+        String place = placeRules == null ? null : parsePlace(lines);
+        String reply = runAction(lines[0].trim().toUpperCase(), youtubeUrl, userMessage, memberKey, files);
+        return new GoogleActionResult(reply, place);
+    }
+
+    private String runAction(String intent, String youtubeUrl, String userMessage, Long memberKey, List<MyChatDTO.FilePartDTO> files) {
         log.info("[handleGoogleAction] intent={}", intent);
 
         // intent 정리
@@ -197,6 +234,7 @@ public class GoogleService {
 
     // 메시지에서 URL 주소만 뽑아주는 것
     private String extractUrl(String message) {
+        if (message == null) return null;
         String[] words = message.split("\\s+");
         for (String word : words) {
             if (word.startsWith("http://") || word.startsWith("https://")) {

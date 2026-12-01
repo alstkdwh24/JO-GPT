@@ -207,8 +207,8 @@ public class ScholarSearchService {
     }
 
     public String searchWithTavily(String query){
-        if(query.length() > 400) return "";
-        RestTemplate restTemplate = new RestTemplate();
+        if(query == null || query.length() > 400) return "";
+        // 타임아웃이 설정된 공용 RestTemplate 빈 사용 (요청마다 새로 만들지 않음)
 
         // 1. HTTP 헤더 설정 (우리는 JSON형식으로 대화할 것이라고 선언)
         HttpHeaders headers = new HttpHeaders();
