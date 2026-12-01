@@ -344,7 +344,7 @@ public class GeminiService {
         }
 
         String context = ragResult == null || ragResult.isBlank() ? llmAnswer : "\n\n[RAG 검색 결과]\n" + ragResult + "\n\n[AI 답변]\n" + llmAnswer;
-        ragService.saveDocument(context, "chat", "대화", id, memberKey);
+        ragService.saveDocument(context, "chat", "대화", id, memberKey, () -> id != null && chatResultService.isSaved(id));
     }
 
 

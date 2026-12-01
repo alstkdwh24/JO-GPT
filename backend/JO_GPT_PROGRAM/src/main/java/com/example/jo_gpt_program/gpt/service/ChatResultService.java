@@ -48,4 +48,9 @@ public class ChatResultService {
         log.info("[saveResult] showChatKey={}, gptChatKey={}, 응답 길이={}", showChatKey, saved.getGptChatKey(), response.length());
         return new SaveResultResponse(response, saved.getGptChatKey());
     }
+
+    // 답(GptChat)이 아직 DB에 있는지 — 채팅방이 지워졌으면 false
+    public boolean isSaved(Long gptChatKey) {
+        return gptChatRepository.existsById(gptChatKey);
+    }
 }

@@ -100,6 +100,6 @@ class GeminiServiceLlmCallTest {
         String response = service.sendGeminiAI(dto("안녕"), "gemini-2.5-flash", null, 1L);
 
         assertThat(response).isEqualTo("답변");
-        verify(ragService, timeout(2000)).saveDocument(eq("답변"), eq("chat"), eq("대화"), eq(77L), eq(1L));
+        verify(ragService, timeout(2000)).saveDocument(eq("답변"), eq("chat"), eq("대화"), eq(77L), eq(1L), any());
     }
 }
