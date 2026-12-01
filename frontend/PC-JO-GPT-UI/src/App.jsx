@@ -126,7 +126,7 @@ export default function App() {
     const handleLogout = async () => {
         try {
             await fetch(`${CONFIG.API_BASE_URL}/login/logout`, {
-                method: 'GET',
+                method: 'POST', // 서버가 POST만 받음 (GET 링크만으로 로그아웃되는 것 방지)
                 credentials: 'include',
             });
         } catch (e) {

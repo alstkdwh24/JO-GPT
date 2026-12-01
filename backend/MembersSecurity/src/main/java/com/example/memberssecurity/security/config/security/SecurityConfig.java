@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -29,6 +30,7 @@ import org.springframework.security.oauth2.client.web.DefaultOAuth2Authorization
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestResolver;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 
@@ -113,7 +115,10 @@ public class SecurityConfig {
                 .addFilterBefore(new JWTFilter(jwtUtils, refreshTokenService, tokenCookies), UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(new LoginFilter(authenticationManager(), jwtUtils, refreshTokenService, tokenCookies, loginAttemptService), JWTFilter.class)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .logout(logout -> logout.logoutUrl("/login/logout")
+                // POST만 로그아웃. logoutUrl()만 쓰면 CSRF를 끈 상태에서 GET도 받아서
+                // <img src=".../login/logout"> 같은 링크만으로 사용자를 로그아웃시킬 수 있었음
+                .logout(logout -> logout.logoutRequestMatcher(
+                                PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/login/logout"))
                         .addLogoutHandler((request, response, authentication) -> {
                             // access jti 블랙리스트 + Redis refresh 삭제 → 다른 서비스(/auth/validate)에서도 즉시 무효
                             refreshTokenService.revoke(TokenCookies.resolveAccessToken(request),

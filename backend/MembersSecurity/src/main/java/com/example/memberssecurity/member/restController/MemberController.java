@@ -11,7 +11,6 @@ import com.example.memberssecurity.member.service.RefreshTokenService;
 import com.example.memberssecurity.security.config.dto.CustomUserDetails;
 import com.example.memberssecurity.security.config.jwt.JWTUtils;
 import com.example.memberssecurity.security.config.jwt.TokenCookies;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,10 +20,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
 import org.springframework.web.bind.annotation.*;
 
-import java.io.IOException;
 import java.util.Map;
 
 @RestController
@@ -133,20 +130,7 @@ private final String memberSecurityUrl;
         return ResponseEntity.ok("success");
     }
 
-    @GetMapping("/logout")
-    public void logout(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        // access jti 블랙리스트 + Redis refresh 삭제
-        refreshTokenService.revoke(TokenCookies.resolveAccessToken(request), TokenCookies.read(request, TokenCookies.REFRESH));
-        tokenCookies.clear(response);
-
-        if (authentication != null) {
-            new SecurityContextLogoutHandler().logout(request, response, authentication);
-        }
-
-        // @RestController에서는 "redirect:..." 문자열을 반환하면 리다이렉트되지 않음
-        // 직접 response를 사용하여 리다이렉트 시킴
-        response.sendRedirect(memberSecurityUrl +"/home/GPT-Home");
-    }
+    // 로그아웃은 SecurityConfig의 LogoutFilter가 POST /login/logout만 처리한다(access 블랙리스트 + 이 기기 refresh 계열 삭제 + 쿠키 삭제).
+    // 예전 GET 핸들러는 LogoutFilter가 먼저 가로채서 실행되지 않던 코드라 지움.
 
 }
