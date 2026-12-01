@@ -14,6 +14,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.user.OAuth2User;
@@ -49,7 +50,19 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
         }
 
         SocialUserInfo userInfo = getSocialUserInfo(oauthToken);
-        MemberService.OAuthResult result = memberService.upsertOAuthUser(userInfo);
+        MemberService.OAuthResult result;
+        try {
+            result = memberService.upsertOAuthUser(userInfo);
+        } catch (DataIntegrityViolationException e) {
+            // 같은 계정의 동시 첫 로그인: 다른 요청이 먼저 가입시켰으므로 한 번 더 조회하면 기존 회원으로 처리됨
+            log.info("OAuth 가입 유니크 충돌(동시 첫 로그인 추정), 기존 회원으로 다시 조회");
+            try {
+                result = memberService.upsertOAuthUser(userInfo);
+            } catch (DataIntegrityViolationException retryFail) {
+                response.sendError(HttpServletResponse.SC_CONFLICT, "이미 처리 중인 가입 요청입니다. 다시 로그인해 주세요.");
+                return;
+            }
+        }
         Members member = result.member();
         log.debug("OAuth2 로그인 성공: member={}, isNew={}", member, result.isNew());
 

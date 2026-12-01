@@ -14,6 +14,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -74,6 +75,11 @@ private final String memberSecurityUrl;
         try {
             memberService.signUp(dto);
             return ResponseEntity.ok("success");
+        } catch (DataIntegrityViolationException e) {
+            // 같은 아이디로 동시에 가입하면 exists 확인을 둘 다 통과함 → 유니크 제약 위반으로 커밋 실패.
+            // DB 오류 문구(테이블·제약 이름)를 응답에 싣지 않도록 고정 문구로 응답
+            log.info("회원가입 유니크 충돌(동시 가입 추정)");
+            return ResponseEntity.status(HttpStatus.CONFLICT).body("이미 존재하는 아이디입니다.");
         } catch (RuntimeException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
         }
