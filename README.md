@@ -136,7 +136,7 @@ JO-GPT/
 
 **1. 인증 서버 분리와 위임 검증**
 `MembersSecurity`가 로그인·토큰 발급·검증을 전담하고, `JO_GPT_PROGRAM`은 요청마다 `JwtDelegateFilter`로 `/auth/validate`를 호출해 인증을 위임합니다.
-- Access Token 만료 시 Redis에 저장된 Refresh Token과 대조해 **회전**(Lua 스크립트로 원자적 처리)하고, 이미 폐기된 Refresh Token이 다시 오면 탈취로 보고 해당 회원의 세션 전체를 폐기합니다.
+- Access Token 만료 시 Redis에 저장된 Refresh Token과 대조해 **회전**(Lua 스크립트로 원자적 처리)하고, 이미 폐기된 Refresh Token이 다시 오면 탈취로 보고 그 토큰 계열(기기)만 폐기합니다. 다른 기기의 로그인은 유지됩니다.
 - 로그아웃 시 Access Token의 jti를 남은 수명만큼 Redis 블랙리스트에 등록해 즉시 무효화합니다.
 - 토큰은 HttpOnly · Secure · SameSite=Lax 쿠키로만 전달하고, 응답 헤더로는 노출하지 않습니다.
 
