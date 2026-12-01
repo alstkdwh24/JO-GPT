@@ -40,7 +40,7 @@ public class RagService {
                 .user("다음 내용을 3줄로 요약해줘 검색에 잘 걸리도록 면사 키워드 등으로:\n\n" + context)
                 .call()// AI한테 요청을 보내는 것
                 .content(); // 응답 객체에서 텍스트만 꺼내는 것
-        log.info("summary: {}", summary);
+        log.info("[RAG 요약] entityId={}, 요약 길이={}", id, summary == null ? 0 : summary.length());
         // 벡터 DB에 문서를 저장하는 메서드, RAG에서 검색할 수 있도록 텍스트를 벡터로 변환하여 저장합니다.
         Map<String, Object> metadata = new HashMap<>();
         metadata.put("source", source);

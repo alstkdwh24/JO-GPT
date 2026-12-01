@@ -92,7 +92,7 @@ public class GeminiService {
             String cleaned = result.trim().replaceAll("[\"':\\[\\]]", "").trim();
             return cleaned.isEmpty() ? "NONE" : cleaned;
         } catch (Exception e) {
-            log.error("[extractLocationWithAI] AI 추출 실패: {}", e.getMessage());
+            log.warn("[extractLocationWithAI] AI 추출 실패 — 지도 없이 응답", e);
             return "NONE";
         }
     }
@@ -120,14 +120,14 @@ public class GeminiService {
         String conversationId = dto.getShowChatKey() != null ? dto.getShowChatKey().toString() : null;
         List<Message> history = conversationId != null ? chatMemory.get(conversationId) : List.of();
 
-        log.info("[DEBUG] conversationId={}, historySize={}", conversationId, history.size());
-        history.forEach(msg -> log.info("[DEBUG] history msg - type={}, text={}", msg.getMessageType(), msg.getText()));
+        // 대화 내용은 개인정보라 로그에 남기지 않는다 (ID·개수만)
+        log.debug("[sendGeminiAI] conversationId={}, historySize={}", conversationId, history.size());
 
         if (model.contains("image")) {
             return sendGeminiImageDirect(dto.getMyChatContents(), dto.getFiles(), model, systemPrompt, dto.getShowChatKey(), conversationId, history, message, ragResult, memberKey);
         }
         String response = this.sendMessage(history, message, model, systemPrompt);
-        log.info("[LLM 원본 응답] response={}", response);
+        log.info("[sendGeminiAI] conversationId={}, 응답 길이={}", conversationId, response == null ? 0 : response.length());
         response = this.mapLoad(dto.getMyChatContents(), response);
         SaveResultResponse saveResultResponse = this.saveResult(message, response, dto.getShowChatKey());
         final String finalResponse = response;
@@ -191,7 +191,7 @@ public class GeminiService {
     private String mapLoad(String userMessage, String response) {
         if (isMapRequest(userMessage)) {
             String location = extractLocationWithAI(userMessage);
-            log.info("[search_map] AI 추출 결과={}", location);
+            log.debug("[search_map] 장소 추출 found={}", !"NONE".equals(location));
             if (location.equals("NONE") || location.isBlank()) {
                 // 장소 특정 불가 → 지도 표시 안 함
             } else if (location.startsWith("CURRENT_LOCATION:")) {
@@ -199,7 +199,7 @@ public class GeminiService {
                 response = response + "\n[[MAP_START:CURRENT:" + placeType + ":MAP_END]]";
             } else {
                 String coords = kakaoMapService.findMap(location);
-                log.info("[search_map] 좌표 결과={}", coords);
+                log.debug("[search_map] 좌표 found={}", coords != null);
                 if (coords != null) {
                     response = response + "\n[[MAP_START:" + coords + ":MAP_END]]";
                 }

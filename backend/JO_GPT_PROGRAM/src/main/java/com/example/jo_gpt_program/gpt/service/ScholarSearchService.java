@@ -73,7 +73,8 @@ public class ScholarSearchService {
                             item.getOrDefault("link", "")))
                     .collect(Collectors.joining("\n---\n"));
         } catch (Exception e) {
-            log.error("웹 검색 실패: {}", e.getMessage());
+            // 예외 메시지에 요청 URL(검색 API 키 포함)이 들어갈 수 있어 예외 종류만 남긴다
+            log.warn("웹 검색 실패: {}", e.getClass().getSimpleName());
             return "";
         }
     }
@@ -111,7 +112,7 @@ public class ScholarSearchService {
                     .collect(Collectors.joining("\n---\n"));
 
         } catch (Exception e) {
-            log.error("Semantic Scholar 검색 실패: {}", e.getMessage());
+            log.warn("Semantic Scholar 검색 실패: {}", e.getClass().getSimpleName());
             return "";
         }
     }
@@ -228,7 +229,7 @@ public class ScholarSearchService {
             return response.getBody();
         }catch(Exception e){
 
-            log.error("Tavily 검색 실패: {}", e.getMessage());
+            log.warn("Tavily 검색 실패: {}", e.getClass().getSimpleName());
             return "";
         }
     }

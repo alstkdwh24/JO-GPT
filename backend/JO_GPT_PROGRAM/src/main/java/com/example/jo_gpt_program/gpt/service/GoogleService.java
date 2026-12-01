@@ -51,12 +51,7 @@ public class GoogleService {
         // 유튜브는 URL 있으면 바로 처리 (intent 분류 전)
         String youtubeUrl = extractUrl(userMessage);
         if (youtubeUrl != null && (youtubeUrl.contains("youtube") || youtubeUrl.contains("youtu.be"))) {
-            try {
-                return youtubeSummaryService.summarize(youtubeUrl);
-            } catch (Exception e) {
-                log.error("[handleGoogleAction] 유튜브 요약 실패: {}", e.getMessage());
-                return "유튜브 요약 중 오류가 발생했어요: " + e.getMessage();
-            }
+            return summarizeYoutube(youtubeUrl);
         }
 
         // AI로 의도 파악
@@ -77,12 +72,7 @@ public class GoogleService {
             if (youtubeUrl == null) {
                 return "유튜브 URL을 함께 입력해주세요!\n예시: \"https://youtu.be/abc123 요약해줘\"";
             }
-            try {
-                return youtubeSummaryService.summarize(youtubeUrl);
-            } catch (Exception e) {
-                log.error("[handleGoogleAction] 유튜브 요약 실패: {}", e.getMessage());
-                return "유튜브 요약 중 오류가 발생했어요: " + e.getMessage();
-            }
+            return summarizeYoutube(youtubeUrl);
         }
 
         // 최근 메일 조회
@@ -117,7 +107,7 @@ public class GoogleService {
                         "사용자 메시지: " + userMessage;
 
                 String extracted = modelCall(chatModel, extractPrompt);
-                log.info("[handleGoogleAction] 메일 파싱 결과: [{}]", extracted);
+                log.info("[handleGoogleAction] 메일 파싱 결과 길이={}", extracted == null ? 0 : extracted.length());
                 String[] parts = extracted.trim().split("\\|");
                 if (parts.length < 3) {
                     return "메일 정보를 파악하지 못했어요.\n예시: \"hong@gmail.com 에게 제목: 안녕 내용: 반가워 라고 메일 보내줘\"";
@@ -170,7 +160,7 @@ public class GoogleService {
                         "반드시 위 형식으로만 답해. | 기호는 정확히 2개여야 해.\n" +
                         "사용자 메시지: " + userMessage;
                 String extracted = modelCall(chatModel, extractPrompt);
-                log.info("[handleGoogleAction] 일정 파싱 결과: [{}]", extracted);
+                log.info("[handleGoogleAction] 일정 파싱 결과 길이={}", extracted == null ? 0 : extracted.length());
                 String[] parts = extracted.trim().split("\\|");
                 if (parts.length < 3) {
                     return "일정 정보를 파악하지 못했어요.\n예시: \"내일 오전 10시에 팀 미팅 일정 추가해줘\"";
@@ -185,14 +175,24 @@ public class GoogleService {
         return null;
     }
 
-    // 에러 처리 공통 메서드
+    // 에러 처리 공통 메서드 — 예외 원문(내부 URL·토큰 정보가 섞일 수 있음)은 서버 로그에만 남기고 사용자에게는 일반 문구만 준다
     private String handleGoogleError(String logMsg, Exception e, String actionName) {
-        log.error("{}: {}", logMsg, e.getMessage());
         String errMsg = e.getMessage() != null ? e.getMessage() : "";
         if (errMsg.contains("not connected") || errMsg.contains("401") || errMsg.contains("token")) {
+            log.warn("{} — 구글 연동 필요로 판단", logMsg, e);
             return "GOOGLE_NOT_CONNECTED";
         }
-        return actionName + " 중 오류가 발생했어요: " + errMsg;
+        log.error(logMsg, e);
+        return actionName + " 중 오류가 발생했어요. 잠시 후 다시 시도해 주세요.";
+    }
+
+    private String summarizeYoutube(String youtubeUrl) {
+        try {
+            return youtubeSummaryService.summarize(youtubeUrl);
+        } catch (Exception e) {
+            log.error("[handleGoogleAction] 유튜브 요약 실패", e);
+            return "유튜브 요약 중 오류가 발생했어요. 잠시 후 다시 시도해 주세요.";
+        }
     }
 
     // 메시지에서 URL 주소만 뽑아주는 것
