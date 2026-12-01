@@ -59,6 +59,8 @@ public class RagService {
         metadata.put("saveAt", LocalDateTime.now().toString());
         metadata.put("originalLength", context.length()); // 원본 길이만 기록
         metadata.put("entityId", String.valueOf(id)); // 추가
+        // findDocument의 memberFilter와 같은 키·같은 문자열 형식이어야 본인 문서가 검색된다
+        metadata.put("memberKey", String.valueOf(memberKey));
         log.info("metadata: {}", metadata);
         log.info("VectorStore 구현체: {}", vectorStore.getClass().getName());
 
