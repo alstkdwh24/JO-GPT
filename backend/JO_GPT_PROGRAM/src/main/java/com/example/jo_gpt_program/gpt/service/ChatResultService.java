@@ -19,7 +19,7 @@ import java.util.List;
 public class ChatResultService {
 
     // 지도 표시용 마커는 화면용이라 대화 기억(다음 프롬프트)에는 넣지 않는다
-    static final String MAP_MARKER_REGEX = "\\[\\[MAP_START:.*?:MAP_END\\]\\]";
+    public static final String MAP_MARKER_REGEX = "\\[\\[MAP_START:.*?:MAP_END\\]\\]";
 
     private final ChatMemory chatMemory;
     private final ShowChatRepository showChatRepository;
