@@ -1,6 +1,64 @@
 # JO-GPT
 
-**Gemini 기반 AI 채팅 서비스 (백엔드 · 인증 서버 · 웹)**
+**Gemini 기반 AI 채팅과, 다른 서비스도 로그인을 위임 검증할 수 있게 분리한 인증 서버 (Spring Boot · Spring Security · Redis)**
+
+- 기간: 2026.01~05 개발 · ~2026.10 유지보수 · 2026.12 보완
+- 구성: 인증 서버 `MembersSecurity` · 채팅 서버 `JO_GPT_PROGRAM` · 공통 엔티티 `EntityCom` · 웹(React) · 데스크톱(Electron)
+
+```mermaid
+flowchart LR
+    subgraph Client["클라이언트"]
+        WEB["웹<br/>React (Vite)"]
+        PC["데스크톱<br/>Electron"]
+    end
+
+    subgraph Auth["MembersSecurity (인증 서버)"]
+        JWT["JWT 발급·검증<br/>Access 30분 / Refresh 14일"]
+        ROT["Refresh 회전<br/>Redis Lua 원자 처리 · 기기별 계열"]
+        OAUTH["소셜 로그인 OAuth2<br/>Google · Naver · Kakao · Github"]
+        PKCE["Electron 교환 코드<br/>60초 일회용 · PKCE S256"]
+    end
+
+    subgraph Chat["JO_GPT_PROGRAM (채팅 서버)"]
+        FILTER["JwtDelegateFilter<br/>인증 위임 검증"]
+        AI["Gemini<br/>Spring AI · GenAI SDK"]
+        RAG["RAG<br/>ChromaDB 사용자별 검색"]
+        MEM["대화 기억<br/>Redis"]
+    end
+
+    REDIS[("Redis<br/>Refresh · 블랙리스트")]
+    MYSQL[("MySQL · JPA<br/>AES-256-GCM 컬럼 암호화")]
+
+    WEB -->|로그인| Auth
+    PC -->|"로그인 (교환 코드)"| PKCE
+    WEB -->|채팅| FILTER
+    PC -->|채팅| FILTER
+    FILTER -->|"/auth/validate"| JWT
+    ROT --> REDIS
+    FILTER --> AI
+    AI --> RAG
+    AI --> MEM
+    Auth --> MYSQL
+    Chat --> MYSQL
+```
+
+**문제 해결 (문제 → 해결 → 결과)**
+
+| 문제 | 해결 | 결과 |
+|------|------|------|
+| 로그아웃 블랙리스트 TTL 단위를 `MICROSECONDS`로 넣어 30분짜리가 약 1.8초 만에 풀림 | 남은 수명(ms)에 맞춰 `TimeUnit.MILLISECONDS`로 수정 | 로그아웃한 Access Token이 만료까지 막힘, 회귀 테스트 `JWTUtilsBlacklistTtlTest` |
+| Refresh 키가 회원당 하나라 두 번째 기기 로그인이 첫 기기 토큰을 덮어쓰고, 재사용 감지가 전체 로그아웃을 일으킴 | 로그인마다 기기별 토큰 계열(familyId)로 분리, Lua 스크립트로 원자 회전 + 동시 요청 10초 유예 | 재사용 감지 시 그 계열(기기)만 폐기, 다른 기기 로그인 유지 (`RefreshTokenServiceTest`) |
+| 데스크톱(Electron) 소셜 로그인 후 토큰이 URL에 실려 전달됨 | 60초 일회용 교환 코드 + PKCE S256 검증 후 토큰 발급 | URL에 토큰이 남지 않고, 가로챈 코드만으로는 교환 불가 (`ElectronLoginCodeServiceTest`) |
+
+**테스트:** 백엔드 테스트 63개 통과 (EntityCom 8 · MembersSecurity 20 · JO_GPT_PROGRAM 35, 외부 API·DB가 필요한 `JoGptProgramApplicationTests` 제외)
+
+```powershell
+.\gradlew.bat :EntityCom:test :MembersSecurity:test :JO_GPT_PROGRAM:test --tests "com.example.jo_gpt_program.gpt.*"
+```
+
+---
+
+## 소개
 
 Google Gemini API를 활용한 멀티모달 AI 채팅 서비스입니다.
 텍스트 답변과 이미지 생성, 이전 대화 맥락 유지, 사용자별 RAG 검색, Google 서비스 연동을 지원하며,
