@@ -149,13 +149,8 @@ public class ShowChatService {
 
                                         : null)
                         // 채팅방 생성 시각
-                        .showMyChatContents(chat.getMyChat() != null && !chat.getMyChat().isEmpty()
-                                ? chat.getMyChat().iterator().next().getMyChatContents()
-                                .replaceAll("\\s+", " ")
-                                .substring(0, Math.min(50, chat.getMyChat().iterator().next().getMyChatContents().length()))
-                                : null)
                         // 채팅방 목록에 미리보기로 보여줄 첫 번째 메시지 내용이다.
-
+                        .showMyChatContents(previewOf(chat.getMyChat()))
                         .build())
                 .sorted(Comparator.comparing(ShowChatDTO::getShowChatRegistration,  // 정렬기준 : 날짜 필드
                         Comparator.nullsLast(Comparator.naturalOrder())  // null이면 맨 뒤로
@@ -163,6 +158,24 @@ public class ShowChatService {
                 ).reversed()) // 최신순
                 .collect(Collectors.toCollection(LinkedHashSet:: new));
     }
+
+    private static final int PREVIEW_LENGTH = 50;
+
+    /* 미리보기: Set은 순서가 없으므로 키(TSID, 시간순 증가)가 가장 작은 = 가장 먼저 보낸 메시지로 고정한다.
+       공백 치환 뒤 길이가 줄어드므로 치환 결과 기준으로 자르고, 이모지(서로게이트 쌍)가 반으로 잘리지 않게 코드포인트 단위로 자른다. */
+    static String previewOf(Set<MyChat> myChats) {
+        if (myChats == null || myChats.isEmpty()) return null;
+        String contents = myChats.stream()
+                .filter(m -> m.getMyChatKey() != null)
+                .min(Comparator.comparing(MyChat::getMyChatKey))
+                .map(MyChat::getMyChatContents)
+                .orElse(null);
+        if (contents == null) return null;
+        String normalized = contents.replaceAll("\\s+", " ").trim();
+        if (normalized.codePointCount(0, normalized.length()) <= PREVIEW_LENGTH) return normalized;
+        return normalized.substring(0, normalized.offsetByCodePoints(0, PREVIEW_LENGTH));
+    }
+
     /* 채팅방 삭제 */
     @Transactional
     public void deleteChat(Long showChatKey) {
