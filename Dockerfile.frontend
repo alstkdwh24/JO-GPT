@@ -5,12 +5,15 @@
 # =====================================================
 
 # 1단계: 빌드
-FROM node:20-alpine AS builder
+# 빌드 단계는 러너 플랫폼(x86)에서 돈다. 결과물(정적 파일)은 플랫폼과 무관해 arm64 이미지도 에뮬레이션 없이 만든다
+FROM --platform=$BUILDPLATFORM node:20-alpine AS builder
 WORKDIR /app
 COPY frontend/web-jogpt-ui/package*.json ./
 RUN npm ci
 COPY frontend/web-jogpt-ui/ .
-RUN npm run build
+# 빈 값이면 화면과 같은 주소로 API를 부른다(src/config/config.js). 다른 주소를 쓰려면 --build-arg VITE_API_ORIGIN=https://...
+ARG VITE_API_ORIGIN=""
+RUN VITE_API_ORIGIN="$VITE_API_ORIGIN" npm run build
 
 # 2단계: nginx로 정적 파일 서빙
 FROM nginx:alpine

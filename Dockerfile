@@ -1,5 +1,6 @@
 # MembersSecurity (인증 서버 - 8086 포트)
-FROM eclipse-temurin:17-jdk AS builder
+# jar는 플랫폼과 무관하므로 Gradle 빌드는 러너 플랫폼에서 돌린다(arm64 이미지를 만들 때 에뮬레이션으로 느려지지 않게)
+FROM --platform=$BUILDPLATFORM eclipse-temurin:17-jdk AS builder
 WORKDIR /workspace
 
 COPY gradlew gradlew

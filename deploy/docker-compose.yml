@@ -1,0 +1,149 @@
+# JO-GPT 서버 배포용 compose (OCI arm64 서버, ai-office proxy 뒤). 순서는 deploy/README.md.
+# 이 폴더(deploy)에서 실행한다:  cd ~/JO-GPT/deploy && docker compose pull && docker compose up -d --no-build
+#
+# - 앱 이미지 3개는 GitHub Actions가 arm64로 만들어 Docker Hub에 올린다. 서버에서는 빌드하지 않고 받기만 한다.
+# - 비밀값은 이 폴더의 .env(DB·Redis 비밀번호)와 app.env(Gemini 키 등)에만 둔다. 둘 다 저장소에 올리지 않는다.
+# - 앱 설정 파일은 ./config에 둔다(저장소에는 없는 파일, README 3단계). 아래 environment가 DB·Redis·Chroma 주소를 덮어쓴다.
+# - 외부와 닿는 건 jo-gpt-front 하나(jogpt-edge 네트워크)이고, API 서버·DB·Redis·Chroma는 이 compose 안에서만 보인다.
+# - 데이터 볼륨을 지우는 `docker compose down -v`는 쓰지 않는다.
+name: jogpt
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-env: &app-env
+  TZ: Asia/Seoul
+  # 앞단 nginx가 보낸 X-Forwarded-Proto(https)를 믿는다(같은 도커 네트워크의 사설 IP만 믿는 Tomcat 기본값)
+  SERVER_FORWARD_HEADERS_STRATEGY: native
+  # 컨테이너 메모리 한도(mem_limit)의 70%까지만 힙으로 쓰고, 메모리가 모자라면 바로 종료해 restart로 다시 띄운다
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError"
+  SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/${MYSQL_DATABASE:?MYSQL_DATABASE를 .env에 넣으세요}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Seoul&characterEncoding=UTF-8"
+  SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:?MYSQL_USER를 .env에 넣으세요}
+  SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD를 .env에 넣으세요}
+  SPRING_DATA_REDIS_HOST: redis
+  SPRING_DATA_REDIS_PORT: "6379"
+  SPRING_DATA_REDIS_USERNAME: default
+  SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD를 .env에 넣으세요}
+  # 화면·API가 모두 이 주소 하나로 나간다(CORS 허용, OAuth 로그인 뒤 돌아갈 곳)
+  FRONTEND_URL: https://${JOGPT_DOMAIN:-jogpt.agentcloudllm.me}
+  JO_GPT_PROGRAM_URL: https://${JOGPT_DOMAIN:-jogpt.agentcloudllm.me}
+
+services:
+  members-security:
+    image: alstkdwh24/jogpt-auth:${JOGPT_TAG:-latest}
+    restart: unless-stopped
+    env_file: app.env
+    environment:
+      <<: *app-env
+      SERVER_PORT: "8086"
+      # 인증 서버는 이 주소로 브라우저를 리다이렉트한다(로그아웃 뒤 등) → 공개 주소
+      MEMBER_SECURITY_URL: https://${JOGPT_DOMAIN:-jogpt.agentcloudllm.me}
+    volumes:
+      - ./config:/config:ro
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_started }
+    mem_limit: 512m
+    logging: *logging
+
+  jo-gpt-program:
+    image: alstkdwh24/jogpt-api:${JOGPT_TAG:-latest}
+    restart: unless-stopped
+    env_file: app.env
+    environment:
+      <<: *app-env
+      SERVER_PORT: "8082"
+      # GPT 서버는 토큰 검증을 인증 서버에 직접 묻는다 → 컨테이너 안 주소
+      MEMBER_SECURITY_URL: http://members-security:8086
+      SPRING_AI_VECTORSTORE_CHROMA_CLIENT_HOST: http://chroma
+      SPRING_AI_VECTORSTORE_CHROMA_CLIENT_PORT: "8000"
+    volumes:
+      - ./config:/config:ro
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_started }
+      chroma: { condition: service_started }
+      members-security: { condition: service_started }
+    mem_limit: 768m
+    logging: *logging
+
+  jo-gpt-front:
+    image: alstkdwh24/jogpt-front:${JOGPT_TAG:-latest}
+    restart: unless-stopped
+    volumes:
+      # 이미지 안의 기본 설정(정적 파일만 서빙) 대신 API까지 나눠 주는 서버용 설정을 쓴다
+      - ./nginx/jogpt-front.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      default: {}
+      # 공유 proxy와만 함께 붙는 네트워크. ai-office·영화관 네트워크에는 들어가지 않는다
+      jogpt-edge:
+        aliases: [jogpt-front]
+    ports:
+      # 서버 안에서 확인용(curl). 외부 노출은 ai-office proxy(80·443)로만
+      - "127.0.0.1:${JOGPT_FRONT_PORT:-18090}:80"
+    mem_limit: 64m
+    logging: *logging
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD를 .env에 넣으세요}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Asia/Seoul
+    command: ["--innodb-buffer-pool-size=128M", "--performance-schema=OFF"]
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      # 비밀번호를 명령줄에 쓰지 않도록 컨테이너 환경변수(MYSQL_PWD)로 넘긴다
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 512m
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    # 비밀번호를 명령줄 인자(ps에 보임)가 아니라 표준입력 설정으로 넘긴다.
+    # JWT 블랙리스트·refresh 토큰이 들어 있어 꽉 차도 지우지 않는다(noeviction)
+    command: ["sh", "-c", "printf 'requirepass %s\\n' \"$$REDIS_PASSWORD\" | redis-server - --appendonly yes --maxmemory 96mb --maxmemory-policy noeviction"]
+    volumes:
+      - redis_data:/data
+    mem_limit: 128m
+    logging: *logging
+
+  chroma:
+    # Chroma는 인증이 없으므로 포트를 열지 않는다(이 compose 안에서만 접속)
+    image: chromadb/chroma:1.0.0
+    restart: unless-stopped
+    environment:
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /data
+      ANONYMIZED_TELEMETRY: "FALSE"
+      TZ: Asia/Seoul
+    volumes:
+      - chroma_data:/data
+    mem_limit: 512m
+    logging: *logging
+
+networks:
+  jogpt-edge:
+    # 서버에서 한 번 `docker network create jogpt-edge`로 만들어 두고 양쪽 compose가 external로 쓴다.
+    # 이 compose가 만들면 `docker compose down` 때 같이 지워져 ai-office proxy가 다시 시작하지 못한다
+    external: true
+    name: jogpt-edge
+
+volumes:
+  mysql_data:
+  redis_data:
+  chroma_data:
