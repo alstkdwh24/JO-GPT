@@ -115,3 +115,10 @@ local-modules.gradle
 
 # Gradle wrapper 설정은 clone 후 빌드에 필요하므로 추적
 !gradle/wrapper/gradle-wrapper.properties
+
+# 배포에 필요한 파일은 위 *.yml·*.json 무시 규칙에서 뺀다(CI가 checkout만으로 이미지를 만들 수 있게)
+!.github/workflows/*.yml
+!deploy/**/*.yml
+!frontend/web-jogpt-ui/package.json
+!frontend/web-jogpt-ui/package-lock.json
+
