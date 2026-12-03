@@ -80,6 +80,8 @@ public class JoGptSecurityConfig {
                         .requestMatchers("/contents/notifications").permitAll()
                         // /connect/** : [초기 버전] Google 계정 연결(Connect) API용 경로. 현재 컨트롤러는 제거됨
                         .requestMatchers("/auth/**", "/connect/**").permitAll()
+                        // 컨트롤러 예외가 /error로 넘어올 때 인증 정보가 없어 500·429가 401로 바뀌던 것 방지
+                        .requestMatchers("/error").permitAll()
 
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
