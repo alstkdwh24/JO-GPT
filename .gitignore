@@ -122,3 +122,5 @@ local-modules.gradle
 !frontend/web-jogpt-ui/package.json
 !frontend/web-jogpt-ui/package-lock.json
 
+# 별도 저장소(LeavePlan) - 이 저장소에 넣지 않음
+LeavePlnner/
