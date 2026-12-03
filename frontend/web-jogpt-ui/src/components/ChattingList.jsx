@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import CONFIG from '../config/config';
+import { fetchWithRefresh } from '../config/tokenRefresh';
 
 export default function ChattingList({ onChatSelect, user }) {
 
@@ -14,7 +15,7 @@ export default function ChattingList({ onChatSelect, user }) {
     const loadChattingList = async () => {
         if (user) {
             try {
-                const res = await fetch(`${CONFIG.API_CONTENTS_URL}/contents/chattingList`, {
+                const res = await fetchWithRefresh(`${CONFIG.API_CONTENTS_URL}/contents/chattingList`, {
                     method: 'GET',
                     credentials: 'include'
 
@@ -54,7 +55,7 @@ export default function ChattingList({ onChatSelect, user }) {
         e.stopPropagation();
         if (!user) return;
         try {
-            await fetch(`${CONFIG.API_CONTENTS_URL}/contents/chatRoom/${key}`, {
+            await fetchWithRefresh(`${CONFIG.API_CONTENTS_URL}/contents/chatRoom/${key}`, {
                 method: 'DELETE',
                 credentials: 'include'
 
@@ -75,7 +76,7 @@ export default function ChattingList({ onChatSelect, user }) {
         let cancelled = false; // 이전 검색 응답이 늦게 와서 최신 결과를 덮어쓰지 않게
         const timer = setTimeout(async () => {
             try {
-                const res = await fetch(`${CONFIG.API_CONTENTS_URL}/contents/searchChatting`, {
+                const res = await fetchWithRefresh(`${CONFIG.API_CONTENTS_URL}/contents/searchChatting`, {
                     method: 'POST',
                     credentials: 'include',
                     headers: {

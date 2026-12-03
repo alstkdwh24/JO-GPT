@@ -87,6 +87,10 @@ public class ContentsController {
                                                  @RequestHeader(value = "X-Model", required = false) String requestedModel) {
 
 
+        // 채팅방 없이 LLM을 부르지 않게 막음 (checkOwner는 null이면 통과시킴). 새 채팅방은 /chatRoom/first로 만든다
+        if (dto.getShowChatKey() == null) {
+            return ResponseEntity.badRequest().body("showChatKey가 필요합니다.");
+        }
         String model = llmModelPolicy.resolve(requestedModel);
         Long memberKey = getMemberKey();
         // 남의 채팅방 대화기록을 읽거나 AI 응답을 써 넣지 못하게 LLM 호출 전에 주인 확인

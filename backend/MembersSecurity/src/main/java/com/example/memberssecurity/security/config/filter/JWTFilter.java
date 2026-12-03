@@ -32,7 +32,7 @@ public class JWTFilter extends OncePerRequestFilter {
     private final RefreshTokenService refreshTokenService;
     private final TokenCookies tokenCookies;
 
-    // /auth/validate는 컨트롤러가 직접 검증·회전함 (여기서도 회전하면 refresh가 두 번 회전됨)
+    // /auth/validate는 컨트롤러가 직접 검증하고 회전은 하지 않음 (이 필터가 회전하면 다른 서비스의 긴 응답에 새 쿠키가 늦게 실림)
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return "/auth/validate".equals(request.getRequestURI());

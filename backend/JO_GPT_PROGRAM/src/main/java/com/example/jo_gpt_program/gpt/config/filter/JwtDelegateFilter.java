@@ -40,21 +40,20 @@ public class JwtDelegateFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-        String refreshToken = null;
         String token = null;
         if (request.getCookies() != null) {
             for (Cookie cookie : request.getCookies()) {
-                // 기존 코드는 ACCESS_TOKEN을 찾으면 break 해서, 그 뒤에 있는 REFRESH_TOKEN을 못 읽었음
                 if ("ACCESS_TOKEN".equals(cookie.getName())) {
                     token = cookie.getValue() == null ? null : cookie.getValue().trim();
-                } else if ("REFRESH_TOKEN".equals(cookie.getName())) {
-                    refreshToken = cookie.getValue();
+                    break;
                 }
             }
         }
 
-        // 토큰이 하나도 없으면 MembersSecurity를 호출하지 않음 (요청마다 원격 호출되는 증폭 방지)
-        if ((token == null || token.isEmpty()) && (refreshToken == null || refreshToken.isEmpty())) {
+        // access가 없으면 MembersSecurity를 호출하지 않음 (요청마다 원격 호출되는 증폭 방지)
+        // refresh는 넘기지 않는다: 갱신은 프론트가 401을 받고 /refreshToken/login/refresh로 직접 한다.
+        // 여기서 갱신하면 새 쿠키가 이 요청의 응답(LLM 호출로 수십 초)에 실려 늦게 도착해 세션이 폐기됐다.
+        if (token == null || token.isEmpty()) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -67,20 +66,11 @@ public class JwtDelegateFilter extends OncePerRequestFilter {
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Authorization", "Bearer " + token);
-            conn.setRequestProperty("Cookie", "REFRESH_TOKEN=" + refreshToken);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(3000);
             conn.setReadTimeout(3000);
             int statusCode = conn.getResponseCode();
-
-            // refresh 회전 시 ACCESS·REFRESH 쿠키 2개가 오므로 전부 전달
-            // (getHeaderField는 마지막 1개만 줘서 새 refresh가 빠지면 다음 요청이 재사용 감지로 세션 폐기됨)
-            java.util.List<String> setCookies = conn.getHeaderFields().get("Set-Cookie");
-            if (setCookies != null) {
-                setCookies.forEach(c -> response.addHeader("Set-Cookie", c));
-                log.debug("[JwtDelegateFilter] 새 쿠키 {}개 브라우저에 전달", setCookies.size());
-            }
             log.debug("[JwtDelegateFilter] 응답 코드={}", statusCode);
 
             if (statusCode == 200) {

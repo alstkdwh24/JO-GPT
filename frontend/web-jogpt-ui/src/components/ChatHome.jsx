@@ -230,7 +230,9 @@ export default function ChatHome({user, isActive, selectedChatKey, onChatLoaded,
         if (textareaRef.current) textareaRef.current.style.height = 'auto';
 
         try {
-            if (messages.length === 0) { // ✅ ref로 즉시 체크
+            // 첫 전송이 실패하면 화면엔 메시지가 남지만 채팅방 키는 없음 → 그때도 새 방을 만든다
+            // (messages만 보면 키 없이 continueSend로 가서 showChatKey: null이 전송됐음)
+            if (messages.length === 0 || !showChatRef.current) {
                 await firstSend(myContent);
             } else {
                 await continueSend(myContent, showChatRef.current); // ✅ ref 값 사용
