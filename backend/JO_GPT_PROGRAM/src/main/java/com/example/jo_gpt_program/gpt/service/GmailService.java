@@ -25,13 +25,18 @@ public class GmailService {
 
     private final GoogleApiService googleApiService;
 
-    // 최근 메일 목록 조회
-    public List<String> getRecentEmails(Long memberKey) throws Exception {
-        Gmail gmail = new Gmail.Builder(
+    // 세 메서드가 같은 방식으로 Gmail 클라이언트를 만들므로 한 곳에 둔다
+    private Gmail buildGmail(Long memberKey) throws GeneralSecurityException, IOException {
+        return new Gmail.Builder(
                 GoogleNetHttpTransport.newTrustedTransport(),
                 GsonFactory.getDefaultInstance(),
                 googleApiService.getCredentials(memberKey)
         ).setApplicationName("jo-gpt").build();
+    }
+
+    // 최근 메일 목록 조회
+    public List<String> getRecentEmails(Long memberKey) throws Exception {
+        Gmail gmail = buildGmail(memberKey);
 
         return gmail.users().messages().list("me")
                 .setMaxResults(10L).execute()
@@ -55,11 +60,7 @@ public class GmailService {
 
     // 메일 발송 (첨부파일 없을 때)
     public void sendEmail(Long memberKey, String to, String subject, String body) throws GeneralSecurityException, IOException {
-        Gmail gmail = new Gmail.Builder(
-                GoogleNetHttpTransport.newTrustedTransport(),
-                GsonFactory.getDefaultInstance(),
-                googleApiService.getCredentials(memberKey)
-        ).setApplicationName("jo-gpt").build();
+        Gmail gmail = buildGmail(memberKey);
 
         String rawEmail = "To: " + to + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body;
         String encoded = Base64.getUrlEncoder().encodeToString(rawEmail.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -70,11 +71,7 @@ public class GmailService {
     // 메일 발송 (첨부파일 있을 때)
     public void sendEmailWithAttachment(Long memberKey, String to, String subject, String body,
                                         byte[] fileBytes, String fileName, String mimeType) throws Exception {
-        Gmail gmail = new Gmail.Builder(
-                GoogleNetHttpTransport.newTrustedTransport(),
-                GsonFactory.getDefaultInstance(),
-                googleApiService.getCredentials(memberKey)
-        ).setApplicationName("jo-gpt").build();
+        Gmail gmail = buildGmail(memberKey);
 
         // 텍스트 파트
         MimeBodyPart textPart = new MimeBodyPart();
