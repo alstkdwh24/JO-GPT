@@ -9,9 +9,10 @@ const CHUNK_SIZE = 4;
 const TICK_MS = 18;
 
 const MODEL_OPTIONS = [
-    {label: 'Gemini 이미지 버전', value: 'gemini-3.1-flash-image-preview'},
+    // 첫 항목이 기본 모델. 이미지 모델은 무료 요금제 한도가 0이라 기본값이면 모든 대화가 429로 실패함
     {label: "Gemini 3.5 버전", value: "gemini-3.5-flash"},
     {label: 'Gemini 3 버전', value: 'gemini-3-flash-preview'},
+    {label: 'Gemini 이미지 버전', value: 'gemini-3.1-flash-image-preview'},
 
 
 ];
@@ -265,7 +266,11 @@ export default function ChatHome({user, isActive, selectedChatKey, onChatLoaded,
             },
             body: JSON.stringify({myChatContents: myContent, files: attachedFiles, customPrompt: customPrompt})
         });
-        if (!res.ok) throw new Error(`채팅방 생성 실패: ${res.status}`);
+        if (!res.ok) {
+            const content = await errorText(res);
+            setMessages(prev => [...prev, {role: 'ai', content}]);
+            return;
+        }
 
         const data = await res.json(); // { chatKey, response } 한번에!
         localStorage.setItem('showChat', String(data.chatKey));
@@ -289,6 +294,11 @@ export default function ChatHome({user, isActive, selectedChatKey, onChatLoaded,
         await fetchGptResponse(myContent, selectedModel, chatKey);
     };
 
+
+    // 429는 서버가 사용량 한도 안내 문구를 보내므로 그대로 보여 준다
+    const errorText = async (res) => res.status === 429
+        ? await res.text()
+        : '서버 오류가 발생했습니다. 잠시 후 다시 시도해주세요.';
 
     const postFetch = async (url, body) => {
         return await fetchWithRefresh(url, {
@@ -345,7 +355,8 @@ export default function ChatHome({user, isActive, selectedChatKey, onChatLoaded,
             body: JSON.stringify({myChatContents: myContent, showChatKey: chatKey, files: attachedFiles, customPrompt: customPrompt})
         });
         if (!res.ok) {
-            setMessages(prev => [...prev, {role: 'ai', content: '서버 오류가 발생했습니다. 잠시 후 다시 시도해주세요.'}]);
+            const content = await errorText(res);
+            setMessages(prev => [...prev, {role: 'ai', content}]);
             return;
         }
         setAttachedFiles([]); // 전송 후 첨부 파일 초기화

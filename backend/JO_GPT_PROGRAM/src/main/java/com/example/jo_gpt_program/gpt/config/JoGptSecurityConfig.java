@@ -78,8 +78,10 @@ public class JoGptSecurityConfig {
                         // ✅ /alert/** 제거 → 인증 필요!
                         // /contents/** 는 채팅·LLM 호출이라 인증 필요. 받은 메시지를 되돌려주기만 하는 알림만 공개
                         .requestMatchers("/contents/notifications").permitAll()
-                        // /connect/** : [초기 버전] Google 계정 연결(Connect) API용 경로. 현재 컨트롤러는 제거됨
+                        // /connect/** : Google 계정 연결(Connect) API는 MembersSecurity에 있고 이 서버엔 없음
                         .requestMatchers("/auth/**", "/connect/**").permitAll()
+                        // 컨트롤러 예외가 /error로 넘어올 때 인증 정보가 없어 500·429가 401로 바뀌던 것 방지
+                        .requestMatchers("/error").permitAll()
 
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
