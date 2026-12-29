@@ -2,7 +2,7 @@
 
 **Gemini 기반 AI 채팅과, 다른 서비스도 로그인을 위임 검증할 수 있게 분리한 인증 서버 (Spring Boot · Spring Security · Redis)**
 
-- 기간: 2026.01~05 개발 · ~2026.10 유지보수 · 2026.12 보완
+- 기간: 2026.03~12 (6월부터 수정·보완, 첫 공개 커밋 2026-03-30: [JO-GPT-DESKTOP](https://github.com/alstkdwh24/JO-GPT-DESKTOP))
 - 구성: 인증 서버 `MembersSecurity` · 채팅 서버 `JO_GPT_PROGRAM` · 공통 엔티티 `EntityCom` · 웹(React) · 데스크톱(Electron)
 
 ```mermaid
